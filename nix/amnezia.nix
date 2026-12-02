@@ -1,6 +1,11 @@
-{ pkgs, ... }:
+{ pkgs, inputs, lib, ... }:
 
 let
+  # The stable host package set predates AWG 3.1. Reuse the already
+  # locked unstable package set for these two userspace components only.
+  awgPkgs = inputs.codex-nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system};
+  amneziaTools = awgPkgs.amneziawg-tools;
+  amneziaGo = awgPkgs.amneziawg-go;
   configFile = "/etc/amnezia/amneziawg/awg0.conf";
   runtimeDir = "/run/amneziawg";
   runtimeConfig = "${runtimeDir}/awg0.conf";
@@ -32,12 +37,12 @@ let
     ' ${configFile} > ${runtimeConfig}
     chmod 0600 ${runtimeConfig}
 
-    ${pkgs.amneziawg-tools}/bin/awg-quick up ${runtimeConfig}
+    ${amneziaTools}/bin/awg-quick up ${runtimeConfig}
 
     vpn_ip="$(${pkgs.iproute2}/bin/ip -4 -o addr show dev awg0 | ${pkgs.gawk}/bin/awk 'NR == 1 { split($4, a, "/"); print a[1] }')"
     if [ -z "$vpn_ip" ]; then
       echo "AmneziaWG interface awg0 has no IPv4 address" >&2
-      ${pkgs.amneziawg-tools}/bin/awg-quick down ${runtimeConfig} || true
+      ${amneziaTools}/bin/awg-quick down ${runtimeConfig} || true
       exit 1
     fi
 
@@ -60,7 +65,7 @@ let
     ${pkgs.iproute2}/bin/ip -4 route flush table ${routeTable} 2>/dev/null || true
 
     if [ -e ${runtimeConfig} ]; then
-      ${pkgs.amneziawg-tools}/bin/awg-quick down ${runtimeConfig} || true
+      ${amneziaTools}/bin/awg-quick down ${runtimeConfig} || true
     fi
     rm -f ${runtimeConfig}
   '';
@@ -81,10 +86,18 @@ in
   # Needed by the userspace AmneziaWG implementation.
   boot.kernelModules = [ "tun" ];
 
-  environment.systemPackages = with pkgs; [
-    amneziawg-tools
-    amneziawg-go
-    microsocks
+  assertions = [
+    {
+      assertion = lib.versionAtLeast amneziaTools.version "3.1"
+        && lib.versionAtLeast amneziaGo.version "3.1";
+      message = "AmneziaWG requires userspace tools and daemon with protocol 3.1 support.";
+    }
+  ];
+
+  environment.systemPackages = [
+    amneziaTools
+    amneziaGo
+    pkgs.microsocks
   ];
 
   systemd.tmpfiles.rules = [
@@ -102,7 +115,7 @@ in
     environment = {
       WG_ENDPOINT_RESOLUTION_RETRIES = "infinity";
       WG_QUICK_USERSPACE_IMPLEMENTATION =
-        "${pkgs.amneziawg-go}/bin/amneziawg-go";
+        "${amneziaGo}/bin/amneziawg-go";
     };
 
     serviceConfig = {
