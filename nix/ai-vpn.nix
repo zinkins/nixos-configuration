@@ -2,6 +2,8 @@
 
 let
   codex = import ./codex-package.nix { inherit inputs pkgs; };
+  # Reuse the daily-updated unstable input; the stable host remains independent.
+  pi = inputs.codex-nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}.pi-coding-agent;
   namespaceName = "ai-vpn";
   hostInterface = "ai-vpn-host";
   namespaceInterface = "ai-vpn-ns";
@@ -25,7 +27,7 @@ let
 
     target="''${1:-}"
     if [ -z "$target" ]; then
-      echo "Usage: ai-vpn-exec {codex|check} [args...]" >&2
+      echo "Usage: ai-vpn-exec {codex|pi|check} [args...]" >&2
       exit 2
     fi
     shift
@@ -33,6 +35,9 @@ let
     case "$target" in
       codex)
         executable=${codex}/bin/codex
+        ;;
+      pi)
+        executable=${pi}/bin/pi
         ;;
       check)
         executable=${pkgs.curl}/bin/curl
@@ -82,6 +87,10 @@ let
 
   codexVpn = pkgs.writeShellScriptBin "codex" ''
     exec /run/wrappers/bin/sudo -n ${aiVpnExec} codex "$@"
+  '';
+
+  piVpn = pkgs.writeShellScriptBin "pi" ''
+    exec /run/wrappers/bin/sudo -n ${aiVpnExec} pi "$@"
   '';
 
   vpnCheck = pkgs.writeShellScriptBin "ai-vpn-check" ''
@@ -141,11 +150,12 @@ in
 
   environment.systemPackages = [
     codexVpn
+    piVpn
     vpnCheck
   ];
 
   systemd.services.ai-vpn-namespace = {
-    description = "Fail-closed network namespace for Codex";
+    description = "Fail-closed network namespace for Codex and Pi";
     wantedBy = [ "multi-user.target" ];
     after = [ "network-pre.target" ];
 

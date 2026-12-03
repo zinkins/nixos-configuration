@@ -12,6 +12,6 @@
     tree
     inputs.herdr-nix.packages.${pkgs.stdenv.hostPlatform.system}.herdr
 
-    # Codex is provided by ai-vpn.nix as a VPN-only wrapper.
+    # Codex and Pi are provided by ai-vpn.nix as VPN-only wrappers.
   ];
 }
