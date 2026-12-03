@@ -85,8 +85,6 @@ EOF
     enable = true;
 
     # The admin UI is reachable only through Caddy at http://adguard.home.
-    host = "127.0.0.1";
-    port = 3000;
     openFirewall = false;
 
     # Preserve UI settings that are not explicitly managed here while
@@ -94,6 +92,8 @@ EOF
     mutableSettings = true;
 
     settings = {
+      http.address = "127.0.0.1:3000";
+
       # AdGuard Home stores only the BCrypt hash. The plaintext password is
       # intentionally not committed to this public repository.
       users = [
