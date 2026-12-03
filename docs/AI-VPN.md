@@ -63,6 +63,31 @@ The VPN wrapper still starts the exact Nix-store binary selected by the lock fil
 The daily update workflow and deployment steps are documented in
 [`AUTO-UPDATE.md`](AUTO-UPDATE.md#codex-package-updates).
 
+## Migrating to AmneziaWG 3.1
+
+The tunnel uses the userspace `amneziawg-go` daemon and matching
+`amneziawg-tools` from the already locked unstable input
+(`codex-nixpkgs`), not the older stable host packages. Updates of that
+input may also update these VPN components.
+
+Before merging the migration PR, export a fresh device-specific AWG 3.1
+configuration from the entry server. Keep it outside Git. Back up
+`/etc/amnezia/amneziawg/awg0.conf` with its restrictive permissions and
+replace it with the exported configuration (owner root, mode 0600).
+Do not restart the old VPN service using the new profile. Coordinate the
+profile replacement with deployment of the new userspace packages; the
+VPN may be unavailable during migration. The host default route and
+AI namespace kill switch remain unchanged.
+
+After deployment, check `awg --version`, `amneziawg-go --version`,
+`sudo awg show awg0 endpoints`, `sudo awg show awg0 latest-handshakes`,
+and `ai-vpn-check`. Test the media proxy separately with
+`curl -4 --max-time 15 --socks5-hostname 127.0.0.1:1080 https://api.ipify.org`.
+A successful service start alone does not establish a working tunnel.
+To roll back, restore the previous package generation and matching
+client configuration; an old profile will only work if its server
+still supports it.
+
 ## Verify the route
 
 The helper prints the public IPv4 address seen through the isolated namespace:
