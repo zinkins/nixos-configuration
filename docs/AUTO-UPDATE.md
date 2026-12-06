@@ -35,7 +35,9 @@ deployment. A durable recovery latch is written before changing the checkout.
   statuses are logged but not required for local health. These checks do not
   establish remote reachability, VPN handshake freshness or backup restorability.
 - An activation error, health failure, or interruption leaves a persistent
-  block. The updater does not proceed even if master moves or the host reboots.
+  block. The systemd condition skips further timer-triggered runs, and the script
+  also checks the latch defensively. The updater does not proceed even if
+  master moves or the host reboots.
   Any nonzero switch result is treated conservatively, not ignored.
 
 State is stored in `/var/lib/nixos-config-sync` (root-only):
@@ -77,9 +79,17 @@ across reboots; a stopped timer alone does not.
 
 Before merging a release PR, stop the timer, ensure the updater is idle, take
 verified database/configuration/media backups, check ZFS, and preserve the
-current system generation. Keep the timer disabled across the maintenance
-reboot using a persistent `blocked` record (not just systemctl stop). Record
-the old/new revisions and systems. With the merged commit checked out, build
+current system generation. Keep deployment blocked across the maintenance reboot using a persistent
+`blocked` record (not just systemctl stop). For example, after stopping the
+timer and confirming the service is idle, create it with root-only permissions:
+
+```bash
+sudo install -d -m 0700 /var/lib/nixos-config-sync
+sudo bash -c 'set -C; umask 077; printf "phase=manual-release-maintenance\n" > /var/lib/nixos-config-sync/blocked'
+```
+
+Do not overwrite a pre-existing recovery block. Record the old/new revisions
+and systems separately, and inspect them before clearing the block. With the merged commit checked out, build
 the candidate and run dry-activate. Stage the new generation using
 `sudo nixos-rebuild boot --flake /etc/nixos#nixos` rather than a live switch.
 Verify the boot entry and arrange an independent recovery/access path before

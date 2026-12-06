@@ -42,7 +42,10 @@ in
     # A successful switch reloads systemd while this service is still running.
     # Do not restart or stop this updater underneath itself.
     restartIfChanged = false;
-    unitConfig.X-StopOnRemoval = false;
+    unitConfig = {
+      X-StopOnRemoval = false;
+      ConditionPathExists = "!${stateDir}/blocked";
+    };
 
     environment = config.nix.envVars // {
       HOME = "/root";
