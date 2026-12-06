@@ -35,7 +35,7 @@ in
   };
 
   systemd.services.nixos-config-sync = {
-    description = "Pull, validate and activate NixOS configuration from Git";
+    description = "Safely pull, validate and activate NixOS configuration from Git";
     wants = [ "network-online.target" ];
     after = [ "network-online.target" ];
 
