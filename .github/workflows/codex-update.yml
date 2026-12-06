@@ -84,6 +84,7 @@ jobs:
           body: |
             Update only the pinned Codex Nixpkgs and Herdr Nix package
             inputs (and Herdr's transitive flake inputs) in flake.lock.
+            Pi (pi-coding-agent) follows the same Codex Nixpkgs input.
             The stable host nixpkgs input and AI VPN isolation are unchanged.
 
             The updater ran `nix flake check` and built the full NixOS system

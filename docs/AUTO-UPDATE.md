@@ -73,10 +73,11 @@ A failed flake check, system build or required PR check **blocks deployment**.
 A failed PR remains for diagnosis. The updater does not alter network/VPN
 settings, upgrade the stable Nixpkgs input, force-push master, or bypass rulesets.
 
-Updates follow Codex availability in `nixos-unstable` and Herdr availability
+Pi (`pi-coding-agent`) uses the same `codex-nixpkgs` input and is updated and built by this existing daily workflow; it needs no separate lock input or npm updater.
+Updates follow Codex and Pi availability in `nixos-unstable` and Herdr availability
 in `herdrdev/herdr-nix`: either may lag behind its upstream application release.
 A new input revision does not always imply a different package version. An
-already-running Codex or Herdr process may need restarting to use the upgraded
+already-running Codex, Pi or Herdr process may need restarting to use the upgraded
 binary. Herdr's separate daily detection-manifest refresh is configured in
 [`HERDR.md`](HERDR.md); it is not the application version updater.
 

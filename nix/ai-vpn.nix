@@ -2,6 +2,8 @@
 
 let
   codex = import ./codex-package.nix { inherit inputs pkgs; };
+  # Reuse the daily-updated unstable input; the stable host remains independent.
+  pi = inputs.codex-nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}.pi-coding-agent;
   namespaceName = "ai-vpn";
   hostInterface = "ai-vpn-host";
   namespaceInterface = "ai-vpn-ns";
@@ -25,7 +27,7 @@ let
 
     target="''${1:-}"
     if [ -z "$target" ]; then
-      echo "Usage: ai-vpn-exec {codex|claude|check} [args...]" >&2
+      echo "Usage: ai-vpn-exec {codex|pi|check} [args...]" >&2
       exit 2
     fi
     shift
@@ -34,11 +36,8 @@ let
       codex)
         executable=${codex}/bin/codex
         ;;
-      claude)
-        executable=${pkgs.claude-code}/bin/claude
-        # Use only the patched system trust store. Claude's native binary
-        # otherwise combines it with its older bundled Mozilla roots.
-        export CLAUDE_CODE_CERT_STORE=system
+      pi)
+        executable=${pi}/bin/pi
         ;;
       check)
         executable=${pkgs.curl}/bin/curl
@@ -90,12 +89,8 @@ let
     exec /run/wrappers/bin/sudo -n ${aiVpnExec} codex "$@"
   '';
 
-  claudeVpn = pkgs.writeShellScriptBin "claude" ''
-    exec /run/wrappers/bin/sudo -n ${aiVpnExec} claude "$@"
-  '';
-
-  claudeCliVpn = pkgs.writeShellScriptBin "claude-cli" ''
-    exec /run/wrappers/bin/sudo -n ${aiVpnExec} claude "$@"
+  piVpn = pkgs.writeShellScriptBin "pi" ''
+    exec /run/wrappers/bin/sudo -n ${aiVpnExec} pi "$@"
   '';
 
   vpnCheck = pkgs.writeShellScriptBin "ai-vpn-check" ''
@@ -155,13 +150,12 @@ in
 
   environment.systemPackages = [
     codexVpn
-    claudeVpn
-    claudeCliVpn
+    piVpn
     vpnCheck
   ];
 
   systemd.services.ai-vpn-namespace = {
-    description = "Fail-closed network namespace for Codex and Claude Code";
+    description = "Fail-closed network namespace for Codex and Pi";
     wantedBy = [ "multi-user.target" ];
     after = [ "network-pre.target" ];
 
@@ -211,6 +205,6 @@ in
   # Keep only narrowly scoped credentials that the CLIs may already use in the
   # user's shell. Dangerous loader variables are still stripped by sudo.
   security.sudo.extraConfig = ''
-    Defaults:sergey env_keep += "SSH_AUTH_SOCK OPENAI_API_KEY ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN"
+    Defaults:sergey env_keep += "SSH_AUTH_SOCK OPENAI_API_KEY"
   '';
 }

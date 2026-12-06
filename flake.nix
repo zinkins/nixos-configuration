@@ -2,7 +2,7 @@
   description = "My NixOS configuration";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     # Update Codex independently of the stable host package set.
     codex-nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     # Pin Immich independently. Its separate weekly updater submits a PR,
