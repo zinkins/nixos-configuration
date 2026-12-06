@@ -12,7 +12,9 @@ git_cmd() {
   git -c safe.directory="$repo" -C "$repo" "$@"
 }
 clean_git() {
-  [ -z "$(git_cmd status --porcelain=v1 --untracked-files=normal)" ]
+  local status
+  status="$(git_cmd status --porcelain=v1 --untracked-files=normal)" || return 1
+  [ -z "$status" ]
 }
 write_state() {
   local dest="$1" tmp
@@ -74,8 +76,7 @@ if [[ ! "$version" =~ ^([0-9]{2}\.[0-9]{2})(\.|[[:space:]]|$) ]]; then
   echo "Cannot determine current NixOS release; refusing update." >&2
   exit 1
 fi
-old_release="$BASH_REMATCH"
-old_release="$(printf '%s' "$old_release" | cut -c1-5)"
+old_release="${BASH_REMATCH[1]}"
 
 # A durable latch precedes *any* checkout mutation. An interrupted update
 # must never be treated as a fresh deployment by the next timer invocation.
