@@ -77,5 +77,6 @@ in
   systemd.services.podman-byparr = {
     requires = [ "media-vpn-proxy.service" ];
     after = [ "media-vpn-proxy.service" ];
+    unitConfig.ConditionPathExists = "!/run/nixos-config-sync/hold-optional";
   };
 }

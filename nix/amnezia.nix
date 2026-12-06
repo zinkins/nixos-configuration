@@ -121,7 +121,7 @@ in
     requires = [ "amneziawg.service" ];
     after = [ "amneziawg.service" ];
 
-    unitConfig.ConditionPathExists = configFile;
+    unitConfig.ConditionPathExists = [ configFile "!/run/nixos-config-sync/hold-optional" ];
 
     serviceConfig = {
       Type = "simple";

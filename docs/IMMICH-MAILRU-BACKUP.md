@@ -162,9 +162,10 @@ are for disaster recovery.
 The archive is started by its own systemd timer, outside the system activation
 transaction. It waits for DNS and retries failures independently. A cloud
 subscription or network outage does not block the local Immich service or
-normal deployment. Active archive mounts are not restarted automatically on
-unit changes; after reviewing a change, restart the archive manually when the
-cloud is available. Remote backup failures still require attention and do not
+normal deployment. The updater briefly stops the archive during activation and queues it again
+independently afterwards. An existing Restic run postpones deployment rather
+than being killed. A scheduled backup falling within the activation hold may
+be skipped; check backup freshness. Remote backup failures still require attention and do not
 prove that backups exist.
 
 Run `sudo immich-setup` after WebDAV and the shared album are ready.

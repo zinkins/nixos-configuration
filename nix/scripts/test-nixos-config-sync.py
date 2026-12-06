@@ -52,15 +52,25 @@ elif n == "nixos-rebuild":
     if a[0] == "dry-activate":
         sys.exit(mode == "dry-fail")
     elif a[0] == "switch":
+        if not (p / "runtime/hold-optional").exists(): sys.exit(98)
         if mode == "switch-fail": sys.exit(4)
         link(os.environ["current_system"], new)
         link(os.environ["system_profile"], new)
     else: sys.exit(99)
 elif n == "systemctl":
-    if "immich-family-archive.service" in a or "restic-backups-immich-mailru.service" in a:
-        print("failed")
-        sys.exit(3)
-    if mode == "health-fail" and "redis-immich.service" in a: sys.exit(3)
+    optional = {"immich-family-archive.service", "restic-backups-immich-mailru.service",
+                "media-vpn-proxy.service", "podman-byparr.service", "homepage-redsocks.service"}
+    if a[0] == "show":
+        print("activating" if mode == "backup-active" and a[-1] == "restic-backups-immich-mailru.service" else "inactive")
+    elif a[0] == "stop":
+        if not (p / "runtime/hold-optional").exists(): sys.exit(98)
+    elif a[0] == "start":
+        if (p / "runtime/hold-optional").exists(): sys.exit(98)
+    elif a[0] == "is-active":
+        if set(a) & optional:
+            print("failed")
+            sys.exit(3)
+        if mode == "health-fail" and "redis-immich.service" in a: sys.exit(3)
 elif n == "dig": print("192.0.2.1")
 elif n == "curl": print('{"res":"pong"}')
 elif n in ("mountpoint", "sleep"): pass
@@ -113,7 +123,28 @@ class UpdateTests(unittest.TestCase):
         self.assertFalse(self.state("blocked").exists())
         self.assertEqual(self.state("last-successful-revision").read_text().strip(), "new")
         self.assertEqual((self.p / "previous").resolve(), self.p / "old")
-        self.assertIn("Optional immich-family-archive: failed", r.stdout)
+        self.assertIn("Optional immich-family-archive.service: failed", r.stdout)
+
+    def test_media_proxy_failure_is_optional(self):
+        r = self.run_update()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Optional media-vpn-proxy.service: failed", r.stdout)
+        self.assertIn("Optional podman-byparr.service: failed", r.stdout)
+        calls = self.calls()
+        self.assertLess(calls.index("systemctl stop media-vpn-proxy.service"), calls.index("nixos-rebuild switch "))
+        self.assertLess(calls.index("nixos-rebuild switch "), calls.index("systemctl start --no-block media-vpn-proxy.service"))
+        self.assertNotIn("systemctl is-active --quiet media-vpn-proxy.service", calls)
+        self.assertFalse((self.p / "runtime/hold-optional").exists())
+
+    def test_running_backup_defers_without_interrupting_it(self):
+        r = self.run_update("backup-active")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.p / "revision").read_text(), "old")
+        self.assertNotIn("systemctl stop ", self.calls())
+        self.assertNotIn("nixos-rebuild switch ", self.calls())
+        self.assertFalse(self.state("blocked").exists())
+        self.assertFalse(self.state("failed-revision").exists())
+        self.assertFalse((self.p / "runtime/hold-optional").exists())
 
     def test_retry_once(self):
         r = self.run_update("retry")

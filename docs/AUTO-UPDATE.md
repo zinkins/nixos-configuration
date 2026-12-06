@@ -31,14 +31,23 @@ deployment. A durable recovery latch is written before changing the checkout.
   activation phase is recorded persistently. After activation begins, the
   updater **never automatically reverses the system or resets Git**.
 - A successful switch must pass bounded local health checks: critical service
-  states, ZFS mount, local DNS and Immich API. Cloud archive and remote backup
-  statuses are logged but not required for local health. These checks do not
+  states, ZFS mount, local DNS and Immich API. The media SOCKS proxy, Byparr,
+  weather redirector, cloud archive and remote backup are optional. These
+  checks do not
   establish remote reachability, VPN handshake freshness or backup restorability.
 - An activation error, health failure, or interruption leaves a persistent
   block. The systemd condition skips further timer-triggered runs, and the script
   also checks the latch defensively. The updater does not proceed even if
   master moves or the host reboots.
   Any nonzero switch result is treated conservatively, not ignored.
+- Before switching, the updater briefly stops the optional media/cloud chain
+  and inhibits its starts through declarative unit conditions. This also clears
+  previous optional failures which NixOS would otherwise report at activation.
+  After local health checks pass, it queues optional services independently.
+  The VPN dependency and fail-closed routing are preserved. An in-progress
+  Restic backup postpones deployment instead of being interrupted; a scheduled
+  backup falling within the short activation window can be skipped. After
+  an activation failure, optional services may require a manual start.
 
 State is stored in `/var/lib/nixos-config-sync` (root-only):
 `blocked` records phase, previous/candidate revisions and system paths;
@@ -220,7 +229,7 @@ sudo git -c safe.directory=/etc/nixos -C /etc/nixos pull --ff-only origin master
 sudo nixos-rebuild switch --flake /etc/nixos#nixos
 ```
 
-For an existing host with an older updater, stop its timer and ensure it is idle before installing this safety change manually; do not let the old updater deploy its replacement. Check local service health and the running/expected system paths before resuming automatic deployment.
+For an existing host with an older updater, stop its timer and ensure it is idle before installing this safety change manually; do not let the old updater deploy its replacement. Check local service health and the running/expected system paths before resuming automatic deployment. For the first manual switch, after building and checking that no Restic backup is in progress, create `/run/nixos-config-sync/hold-optional`, stop the optional units and clear any failed states, then switch. Remove the hold file afterwards (including on failure) and start the optional services separately. Never leave a running backup interrupted.
 
 After that the timer handles later changes automatically.
 

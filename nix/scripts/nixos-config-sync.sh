@@ -7,6 +7,9 @@ flake="$repo#$flake_host"
 attr="$repo#nixosConfigurations.$flake_host.config.system"
 blocked="$state_dir/blocked"
 failed_revision="$state_dir/failed-revision"
+optional_hold="$runtime_dir/hold-optional"
+optional_units=(media-vpn-proxy.service podman-byparr.service homepage-redsocks.service immich-family-archive.service)
+backup_unit=restic-backups-immich-mailru.service
 
 git_cmd() {
   git -c safe.directory="$repo" -C "$repo" "$@"
@@ -132,6 +135,47 @@ if ! clean_git || [ "$(git_cmd rev-parse HEAD)" != "$new_rev" ]; then
   exit 1
 fi
 
+# NixOS reports *all* failed units at the end of switch, including optional
+# ones. Quiesce this explicit allowlist, and use matching declarative unit
+# conditions to prevent activation/dependency/timer starts during the switch.
+# Never ignore an unexplained nonzero switch result.
+touch "$optional_hold"
+trap 'rm -f "$optional_hold"' EXIT
+resume_optional() {
+  rm -f "$optional_hold"
+  # Queue optional starts, do not wait for VPN/cloud availability.
+  systemctl start --no-block "${optional_units[@]}" || echo "Optional start request failed; inspect unit logs." >&2
+}
+
+backup_state="$(systemctl show --property=ActiveState --value "$backup_unit")"
+case "$backup_state" in
+  inactive|failed) ;;
+  *)
+    # Never interrupt an in-progress backup. The timer can retry the same
+    # candidate after the backup completes; this is not a failed build.
+    echo "Backup is $backup_state; postponing deployment without interrupting it."
+    if ! clean_git || [ "$(git_cmd rev-parse HEAD)" != "$new_rev" ]; then
+      exit 1
+    fi
+    git_cmd reset --keep "$old_rev"
+    rm -f "$blocked" "$optional_hold"
+    sync -f "$state_dir"
+    exit 0
+    ;;
+esac
+systemctl stop "${optional_units[@]}" "$backup_unit"
+for unit in "${optional_units[@]}" "$backup_unit"; do
+  unit_state="$(systemctl show --property=ActiveState --value "$unit")"
+  if [ "$unit_state" = failed ]; then
+    systemctl reset-failed "$unit"
+    unit_state="$(systemctl show --property=ActiveState --value "$unit")"
+  fi
+  if [ "$unit_state" != inactive ]; then
+    echo "Cannot quiesce optional unit $unit ($unit_state); refusing activation." >&2
+    exit 1
+  fi
+done
+
 # Preserve binaries for diagnosis; this is NOT a backup of mutable data.
 ln -sfn "$old_system" "$previous_root"
 # Flush the activation latch before any services/data can be changed.
@@ -147,7 +191,7 @@ mark health-check
 healthy() {
   local unit answer
   for unit in sshd NetworkManager dnsmasq adguardhome caddy postgresql redis-immich \
-      immich-server amneziawg ai-vpn-namespace media-vpn-proxy wg-quick-wg-home; do
+      immich-server amneziawg ai-vpn-namespace wg-quick-wg-home; do
     if ! systemctl is-active --quiet "$unit.service"; then
       echo "Critical service not active: $unit" >&2
       return 1
@@ -176,12 +220,12 @@ if [ "$ok" != true ] || [ "$(readlink -f "$current_system")" != "$candidate_syst
   exit 1
 fi
 
-# Cloud availability is not a local-system health gate.
-for unit in immich-family-archive restic-backups-immich-mailru; do
-  echo "Optional $unit: $(systemctl is-active "$unit.service" || true)"
-done
 write_state "$state_dir/last-successful-revision" "$new_rev"
 write_state "$state_dir/last-seen-revision" "$new_rev"
 rm -f "$blocked" "$failed_revision"
 sync -f "$state_dir"
 echo "Revision $new_rev activated and local health checks passed."
+resume_optional
+for unit in "${optional_units[@]}" "$backup_unit"; do
+  echo "Optional $unit: $(systemctl is-active "$unit" || true)"
+done

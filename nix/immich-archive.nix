@@ -56,7 +56,7 @@ in {
     wants = [ "network-online.target" "adguardhome.service" ];
     after = [ "network-online.target" "zfs-mount.service" "adguardhome.service" ];
     unitConfig = {
-      ConditionPathExists = [ "${state}/archive-remote" "${cloud}/rclone.conf" ];
+      ConditionPathExists = [ "${state}/archive-remote" "${cloud}/rclone.conf" "!/run/nixos-config-sync/hold-optional" ];
       RequiresMountsFor = [ "/myraid1" ];
       StartLimitIntervalSec = 0;
     };
