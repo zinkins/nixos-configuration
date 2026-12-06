@@ -50,6 +50,7 @@ eval_option() {
     nix eval --raw --no-update-lock-file "$repo#nixosConfigurations.$flake_host.config.$1"
 }
 record_success() {
+    printf '%s\n' "$candidate_system" > "$state_dir/last-successful-system"
     printf '%s\n' "$new_rev" > "$state_dir/last-successful-revision"
     printf '%s\n' "$new_rev" > "$state_dir/last-seen-revision"
     rm -f "$blocked"
@@ -87,7 +88,8 @@ verify_health() {
 # manual recovery verify HEAD actually describes the live system.
 if [[ "$old_rev" == "$new_rev" ]]; then
     last_success=$(cat "$state_dir/last-successful-revision" 2>/dev/null || true)
-    if [[ "$last_success" != "$old_rev" ]]; then
+    last_system=$(cat "$state_dir/last-successful-system" 2>/dev/null || true)
+    if [[ "$last_success" != "$old_rev" || "$last_system" != "$old_system" ]]; then
         candidate_system=$(eval_option system.build.toplevel.outPath)
         if [[ "$old_system" != "$candidate_system" ]]; then
             mark checkout-system-mismatch
@@ -140,6 +142,7 @@ if ! "$nixos_rebuild" dry-activate --flake "$flake"; then
     die "Dry activation failed; running system unchanged"
 fi
 [[ -z "$(git_cmd status --porcelain=v1 --untracked-files=normal)" ]] || die "Unexpected checkout changes"
+[[ "$(git_cmd rev-parse HEAD)" == "$new_rev" ]] || die "HEAD changed during preflight"
 # No automatic rollback or Git reset beyond this point: applications may
 # already have migrated persistent data even when switch returns nonzero.
 mark activating

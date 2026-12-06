@@ -16,7 +16,7 @@ The local checkout is expected at:
 
 `nixos-config-sync.timer` starts the updater roughly every 15 minutes (and shortly after boot).
 
-The root-owned updater validates a clean checkout, branch, origin and fast-forward history. Before accepting a new revision it verifies that the local checkout evaluates to the running system. On first adoption/manual reconciliation it also verifies an unchanged HEAD and runs the critical health checks before recording success.
+The root-owned updater validates a clean checkout, branch, origin and fast-forward history. Before accepting a new revision it verifies that the local checkout evaluates to the running system. On first adoption/manual reconciliation or a changed running system path it also verifies an unchanged HEAD and runs the critical health checks before recording success.
 
 1. Records a persistent recovery marker before changing HEAD.
 2. Refuses a different NixOS release (including downgrades) before any build or activation.
@@ -49,7 +49,7 @@ sudo systemctl start nixos-config-sync.service
 sudo systemctl start nixos-config-sync.timer
 ```
 
-If units were masked via kernel boot parameters, reboot into the verified normal entry to remove that mask. Never remove the marker merely to silence an error.
+If units were masked via kernel boot parameters, they cannot be resumed normally until a reboot into the verified normal entry. Never remove the marker merely to silence an error. When installing this safety change itself from the older updater, keep the old updater stopped/masked, build the reviewed revision manually, and activate it under supervision (or prepare a boot generation and boot it). Do not use the older updater to install its replacement: it would still execute the old rollback policy if activation fails. Confirm the boot entry and system profile before resuming the timer.
 
 ## Automatic Codex and Herdr updates
 

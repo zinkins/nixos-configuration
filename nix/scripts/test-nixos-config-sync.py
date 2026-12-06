@@ -109,6 +109,13 @@ esac
         self.assertEqual(self.calls(), [])
         self.assertEqual((self.root / "state/last-successful-revision").read_text().strip(), self.old)
 
+    def test_noop_wrong_running_generation(self):
+        self.assertEqual(self.update().returncode, 0)
+        (self.root / "current").unlink()
+        (self.root / "current").symlink_to(self.root / "new")
+        self.assertNotEqual(self.update().returncode, 0)
+        self.assert_blocked("checkout-system-mismatch", self.old)
+
     def test_release_gate(self):
         self.candidate("27.05")
         self.assertNotEqual(self.update().returncode, 0)
