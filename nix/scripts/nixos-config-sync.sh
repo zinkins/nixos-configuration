@@ -46,8 +46,6 @@ mark() {
     echo "Update phase: $1 ($old_rev -> $new_rev)"
 }
 candidate_system=unknown
-# The flake URL already includes the host output after #. Use a single fragment
-# for each actual evaluation below.
 eval_option() {
     nix eval --raw --no-update-lock-file "$repo#nixosConfigurations.$flake_host.config.$1"
 }
@@ -56,6 +54,34 @@ record_success() {
     printf '%s\n' "$new_rev" > "$state_dir/last-seen-revision"
     rm -f "$blocked"
     sync -f "$state_dir"
+}
+critical_units=(
+    sshd dnsmasq adguardhome postgresql redis-immich immich-server
+    amneziawg ai-vpn-namespace media-vpn-proxy wg-quick-wg-home
+    caddy jellyfin qbittorrent samba-smbd
+)
+healthy() {
+    local unit ok=0
+    for unit in "${critical_units[@]}"; do
+        if ! systemctl is-active --quiet "$unit.service"; then
+            echo "Not active: $unit.service" >&2
+            ok=1
+        fi
+    done
+    [[ "$ok" == 0 ]] || return 1
+    # Check only local endpoints; an external cloud outage is not an OS failure.
+    dig @127.0.0.1 family.home A +short +time=2 +tries=1 | grep -Eq '^[0-9]+(\.[0-9]+){3}$' || return 1
+    curl --noproxy '*' --fail --silent --show-error --max-time 5 \
+        http://127.0.0.1:2283/api/server/ping | grep -Eq '"res"[[:space:]]*:[[:space:]]*"pong"' || return 1
+}
+verify_health() {
+    local attempt
+    for attempt in $(seq 1 12); do
+        if healthy; then return 0; fi
+        sleep 5
+    done
+    mark health-check-failed
+    die "Critical health check failed; candidate retained, manual recovery required"
 }
 # On a normal no-change poll avoid reevaluating Nix. On first installation or
 # manual recovery verify HEAD actually describes the live system.
@@ -67,6 +93,8 @@ if [[ "$old_rev" == "$new_rev" ]]; then
             mark checkout-system-mismatch
             die "HEAD differs from running system; manual reconciliation required"
         fi
+        mark verifying
+        verify_health
         record_success
     else
         printf '%s\n' "$old_rev" > "$state_dir/last-seen-revision"
@@ -125,32 +153,6 @@ fi
 mark verifying
 [[ "$(readlink -f "$current_system")" == "$candidate_system" ]] || die "Unexpected active system path"
 
-critical_units=(
-    sshd dnsmasq adguardhome postgresql redis-immich immich-server
-    amneziawg ai-vpn-namespace media-vpn-proxy wg-quick-wg-home
-    caddy jellyfin qbittorrent samba-smbd
-)
-healthy() {
-    local unit ok=0
-    for unit in "${critical_units[@]}"; do
-        if ! systemctl is-active --quiet "$unit.service"; then
-            echo "Not active: $unit.service" >&2
-            ok=1
-        fi
-    done
-    [[ "$ok" == 0 ]] || return 1
-    # Check only local endpoints; an external cloud outage is not an OS failure.
-    dig @127.0.0.1 family.home A +short +time=2 +tries=1 | grep -Eq '^[0-9]+(\.[0-9]+){3}$' || return 1
-    curl --noproxy '*' --fail --silent --show-error --max-time 5 \
-        http://127.0.0.1:2283/api/server/ping | grep -Eq '"res"[[:space:]]*:[[:space:]]*"pong"' || return 1
-}
-for attempt in $(seq 1 12); do
-    if healthy; then
-        record_success
-        echo "NixOS configuration revision $new_rev activated and verified."
-        exit 0
-    fi
-    sleep 5
-done
-mark health-check-failed
-die "Critical health check failed; candidate retained, manual recovery required"
+verify_health
+record_success
+echo "NixOS configuration revision $new_rev activated and verified."

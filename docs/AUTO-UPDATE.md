@@ -16,7 +16,7 @@ The local checkout is expected at:
 
 `nixos-config-sync.timer` starts the updater roughly every 15 minutes (and shortly after boot).
 
-The root-owned updater validates a clean checkout, branch, origin and fast-forward history. Before accepting a new revision it verifies that the local checkout evaluates to the running system. On first adoption/manual reconciliation it also verifies an unchanged HEAD before recording success.
+The root-owned updater validates a clean checkout, branch, origin and fast-forward history. Before accepting a new revision it verifies that the local checkout evaluates to the running system. On first adoption/manual reconciliation it also verifies an unchanged HEAD and runs the critical health checks before recording success.
 
 1. Records a persistent recovery marker before changing HEAD.
 2. Refuses a different NixOS release (including downgrades) before any build or activation.
