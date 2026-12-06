@@ -159,6 +159,15 @@ are for disaster recovery.
 
 ## 4. Direct read-only family archive (recommended for the selected workflow)
 
+The archive is started by its own systemd timer, outside the system activation
+transaction. It waits for DNS and retries failures independently. A cloud
+subscription or network outage does not block the local Immich service or
+normal deployment. The updater briefly stops the archive during activation and queues it again
+independently afterwards. An existing Restic run postpones deployment rather
+than being killed. A scheduled backup falling within the activation hold may
+be skipped; check backup freshness. Remote backup failures still require attention and do not
+prove that backups exist.
+
 Run `sudo immich-setup` after WebDAV and the shared album are ready.
 Select direct archive setup and enter the exact cloud folder path relative
 to the Mail.ru root. The wizard lists supported media and asks you to confirm

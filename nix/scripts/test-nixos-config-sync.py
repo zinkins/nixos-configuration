@@ -1,0 +1,205 @@
+"""Isolated subprocess tests: no system changes, network or real Git/Nix."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).with_name("nixos-config-sync.sh")
+MOCK = r"""#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+n = Path(sys.argv[0]).name
+a = sys.argv[1:]
+p = Path(os.environ["fixture"])
+rev = p / "revision"
+mode = os.environ["mode"]
+old = p / "old"
+new = p / "new"
+with (p / "calls").open("a") as f:
+    f.write(n + " " + " ".join(a) + "\n")
+def link(path, dest):
+    path = Path(path)
+    path.unlink(missing_ok=True)
+    path.symlink_to(dest)
+if n == "git":
+    a = a[4:]
+    if a[0] == "rev-parse":
+        if a[1] == "--is-inside-work-tree": print("true")
+        elif a[1] == "HEAD": print(rev.read_text())
+        else: print("new")
+    elif a[0] == "symbolic-ref": print("master")
+    elif a[0] == "status": pass
+    elif a[0] == "remote": print("https://github.com/zinkins/nixos-configuration")
+    elif a[0] == "merge": rev.write_text(a[-1])
+    elif a[0] == "reset": rev.write_text(a[-1])
+    elif a[0] in ("fetch", "merge-base"): pass
+    else: sys.exit(99)
+elif n == "nix":
+    if a[0] == "eval":
+        if a[-1].endswith(".nixos.release"):
+            print("27.05" if mode == "release" else "26.11", end="")
+        else:
+            print(old if rev.read_text() == "old" else new, end="")
+    elif a[0] == "build":
+        counter = p / "builds"
+        count = int(counter.read_text()) + 1 if counter.exists() else 1
+        counter.write_text(str(count))
+        if mode == "build-fail" or (mode == "retry" and count == 1): sys.exit(1)
+        link(a[a.index("--out-link") + 1], new)
+    else: sys.exit(99)
+elif n == "nixos-rebuild":
+    if a[0] == "dry-activate":
+        sys.exit(mode == "dry-fail")
+    elif a[0] == "switch":
+        if not (p / "runtime/hold-optional").exists(): sys.exit(98)
+        if mode == "switch-fail": sys.exit(4)
+        link(os.environ["current_system"], new)
+        link(os.environ["system_profile"], new)
+    else: sys.exit(99)
+elif n == "systemctl":
+    optional = {"immich-family-archive.service", "restic-backups-immich-mailru.service",
+                "media-vpn-proxy.service", "podman-byparr.service", "homepage-redsocks.service"}
+    if a[0] == "show":
+        print("activating" if mode == "backup-active" and a[-1] == "restic-backups-immich-mailru.service" else "inactive")
+    elif a[0] == "stop":
+        if not (p / "runtime/hold-optional").exists(): sys.exit(98)
+    elif a[0] == "start":
+        if (p / "runtime/hold-optional").exists(): sys.exit(98)
+    elif a[0] == "is-active":
+        if set(a) & optional:
+            print("failed")
+            sys.exit(3)
+        if mode == "health-fail" and "redis-immich.service" in a: sys.exit(3)
+elif n == "dig": print("192.0.2.1")
+elif n == "curl": print('{"res":"pong"}')
+elif n in ("mountpoint", "sleep"): pass
+else: sys.exit(99)
+"""
+
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.p = Path(self.temp.name)
+        for directory in ("bin", "state", "runtime", "repo", "old/sw/bin", "new/bin"):
+            (self.p / directory).mkdir(parents=True)
+        for name in ("git", "nix", "nixos-rebuild", "systemctl", "dig", "curl", "mountpoint", "sleep"):
+            path = self.p / "bin" / name
+            path.write_text(MOCK)
+            path.chmod(0o755)
+        for path, content in (
+            (self.p / "old/sw/bin/nixos-version", "#!/bin/sh\necho '26.11.20261202.example (Test)'\n"),
+            (self.p / "new/bin/switch-to-configuration", "#!/bin/sh\nexit 0\n"),
+        ):
+            path.write_text(content)
+            path.chmod(0o755)
+        (self.p / "revision").write_text("old")
+        for name in ("current", "profile"):
+            (self.p / name).symlink_to(self.p / "old")
+        self.env = dict(os.environ, PATH=str(self.p / "bin") + ":" + os.environ["PATH"],
+                        fixture=str(self.p), repo=str(self.p / "repo"), branch="master",
+                        flake_host="nixos", state_dir=str(self.p / "state"),
+                        runtime_dir=str(self.p / "runtime"),
+                        nixos_rebuild=str(self.p / "bin/nixos-rebuild"),
+                        current_system=str(self.p / "current"),
+                        system_profile=str(self.p / "profile"),
+                        previous_root=str(self.p / "previous"),
+                        build_retry_delay="0", health_attempts="2", health_delay="0")
+
+    def run_update(self, mode="ok"):
+        return subprocess.run(["bash", str(SCRIPT)], env=dict(self.env, mode=mode),
+                              capture_output=True, text=True, timeout=30)
+
+    def state(self, name):
+        return self.p / "state" / name
+
+    def calls(self):
+        return (self.p / "calls").read_text()
+
+    def test_success_with_cloud_down(self):
+        r = self.run_update()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(self.state("blocked").exists())
+        self.assertEqual(self.state("last-successful-revision").read_text().strip(), "new")
+        self.assertEqual((self.p / "previous").resolve(), self.p / "old")
+        self.assertIn("Optional immich-family-archive.service: failed", r.stdout)
+
+    def test_media_proxy_failure_is_optional(self):
+        r = self.run_update()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Optional media-vpn-proxy.service: failed", r.stdout)
+        self.assertIn("Optional podman-byparr.service: failed", r.stdout)
+        calls = self.calls()
+        self.assertLess(calls.index("systemctl stop media-vpn-proxy.service"), calls.index("nixos-rebuild switch "))
+        self.assertLess(calls.index("nixos-rebuild switch "), calls.index("systemctl start --no-block media-vpn-proxy.service"))
+        self.assertNotIn("systemctl is-active --quiet media-vpn-proxy.service", calls)
+        self.assertFalse((self.p / "runtime/hold-optional").exists())
+
+    def test_running_backup_defers_without_interrupting_it(self):
+        r = self.run_update("backup-active")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.p / "revision").read_text(), "old")
+        self.assertNotIn("systemctl stop ", self.calls())
+        self.assertNotIn("nixos-rebuild switch ", self.calls())
+        self.assertFalse(self.state("blocked").exists())
+        self.assertFalse(self.state("failed-revision").exists())
+        self.assertFalse((self.p / "runtime/hold-optional").exists())
+
+    def test_retry_once(self):
+        r = self.run_update("retry")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.p / "builds").read_text(), "2")
+
+    def test_preflight_failures_restore_git_and_suppress_same_candidate(self):
+        for mode in ("build-fail", "dry-fail", "release"):
+            with self.subTest(mode=mode):
+                r = self.run_update(mode)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertFalse(self.state("blocked").exists(), r.stderr)
+                self.assertEqual((self.p / "revision").read_text(), "old")
+                self.assertEqual(self.state("failed-revision").read_text().strip(), "new")
+                self.assertNotIn("nixos-rebuild switch ", self.calls())
+                before = self.calls().count("nix build ")
+                self.assertEqual(self.run_update().returncode, 0)
+                self.assertEqual(self.calls().count("nix build "), before)
+                self.state("failed-revision").unlink()
+                (self.p / "builds").unlink(missing_ok=True)
+
+    def test_switch_failure_latches_without_rollback(self):
+        r = self.run_update("switch-fail")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("phase=activation-failed", self.state("blocked").read_text())
+        self.assertEqual((self.p / "revision").read_text(), "new")
+        self.assertNotIn(" reset ", self.calls())
+        before = self.calls()
+        self.assertNotEqual(self.run_update().returncode, 0)
+        self.assertEqual(self.calls(), before)
+
+    def test_health_failure_latches_without_rollback(self):
+        self.assertNotEqual(self.run_update("health-fail").returncode, 0)
+        self.assertIn("phase=health-failed", self.state("blocked").read_text())
+        self.assertEqual((self.p / "revision").read_text(), "new")
+        self.assertNotIn(" reset ", self.calls())
+        self.assertFalse(self.state("last-successful-revision").exists())
+
+    def test_interrupted_activation_blocks_even_before_fetch(self):
+        self.state("blocked").write_text("phase=activating\n")
+        self.assertNotEqual(self.run_update().returncode, 0)
+        self.assertFalse((self.p / "calls").exists())
+
+    def test_release_change_never_builds_or_switches(self):
+        r = self.run_update("release")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("nix build ", self.calls())
+        self.assertNotIn("nixos-rebuild switch ", self.calls())
+        self.assertIn("requires manual boot-based maintenance", r.stderr)
+
+    def test_mismatched_running_profile_refuses(self):
+        (self.p / "profile").unlink()
+        (self.p / "profile").symlink_to(self.p / "new")
+        self.assertNotEqual(self.run_update().returncode, 0)
+        self.assertNotIn(" merge --ff-only ", self.calls())
+
+if __name__ == "__main__":
+    unittest.main()

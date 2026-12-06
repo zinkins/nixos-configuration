@@ -734,6 +734,7 @@ in
     wantedBy = [ "multi-user.target" ];
     requires = [ "media-vpn-proxy.service" ];
     after = [ "media-vpn-proxy.service" ];
+    unitConfig.ConditionPathExists = "!/run/nixos-config-sync/hold-optional";
 
     serviceConfig = {
       Type = "simple";

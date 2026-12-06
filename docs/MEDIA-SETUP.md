@@ -186,3 +186,11 @@ Downloads:             /myraid1/nas/films
 ```
 
 Ports `1080`, `8191`, `9696`, and `8080` are not intended as direct LAN-facing service endpoints. Use the `.home` Caddy URLs for browser access.
+
+## During automatic NixOS deployment
+
+The updater briefly stops `media-vpn-proxy`, `podman-byparr` and
+`homepage-redsocks` during system activation and queues their starts after
+local health checks pass. These optional services do not gate deployment.
+AmneziaWG and fail-closed routing remain required; no direct-Internet fallback
+is introduced. Check the service journal if media searches or weather fail.

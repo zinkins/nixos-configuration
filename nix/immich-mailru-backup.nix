@@ -93,6 +93,7 @@ in
       ConditionPathExists = [
         "${secretsDir}/rclone.conf"
         "${secretsDir}/restic-password"
+        "!/run/nixos-config-sync/hold-optional"
       ];
       RequiresMountsFor = [ mountPath ];
     };
