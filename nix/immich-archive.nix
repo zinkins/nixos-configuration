@@ -20,6 +20,17 @@ let
       exit 1
     fi
     ${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root ${cache}
+    # NetworkManager's online target does not guarantee working DNS.
+    for attempt in 1 2 3 4 5; do
+      if ${pkgs.coreutils}/bin/timeout 5s ${pkgs.glibc.bin}/bin/getent ahostsv4 webdav.cloud.mail.ru >/dev/null; then
+        break
+      fi
+      if [ "$attempt" = 5 ]; then
+        echo "Archive DNS unavailable; retrying independently later." >&2
+        exit 1
+      fi
+      sleep 5
+    done
     export RCLONE_ASK_PASSWORD=false
     export RCLONE_PASSWORD_COMMAND="${pkgs.coreutils}/bin/cat ${cloud}/rclone-config-password"
     exec ${pkgs.rclone}/bin/rclone mount "$remote" ${mount} \
@@ -38,10 +49,12 @@ in {
   # A cloud outage must not prevent local phone uploads or Immich startup.
   systemd.services.immich-family-archive = {
     description = "Read-only Mail.ru family archive for Immich";
-    wantedBy = [ "multi-user.target" ];
+    # Timer starts this optional external dependency outside system activation.
+    restartIfChanged = false;
+    stopIfChanged = false;
     path = [ pkgs.fuse3 ];
-    wants = [ "network-online.target" ];
-    after = [ "network-online.target" "zfs-mount.service" ];
+    wants = [ "network-online.target" "adguardhome.service" ];
+    after = [ "network-online.target" "zfs-mount.service" "adguardhome.service" ];
     unitConfig = {
       ConditionPathExists = [ "${state}/archive-remote" "${cloud}/rclone.conf" ];
       RequiresMountsFor = [ "/myraid1" ];
@@ -52,9 +65,18 @@ in {
       ExecStart = mountScript;
       ExecStop = "-${pkgs.fuse3}/bin/fusermount3 -u ${mount}";
       Restart = "on-failure";
-      RestartSec = "30s";
+      RestartSec = "2min";
       TimeoutStartSec = "90s";
       UMask = "0077";
+    };
+  };
+  systemd.timers.immich-family-archive = {
+    description = "Start optional cloud archive independently of system activation";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnActiveSec = "45s";
+      OnUnitInactiveSec = "5min";
+      Unit = "immich-family-archive.service";
     };
   };
 }
