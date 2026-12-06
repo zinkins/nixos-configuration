@@ -35,6 +35,9 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
+      - name: Check updater shell syntax
+        run: bash -n nix/scripts/nixos-config-sync.sh
+
       - name: Check flake
         run: bash .github/scripts/nix-retry.sh nix flake check --show-trace
 

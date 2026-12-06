@@ -632,8 +632,13 @@ def configure_archive():
         return
     if not remote_file.exists():
         secret_write(remote_file, remote)
-    if not run(["systemctl", "start", "immich-family-archive.service"], timeout=110) or not archive_mount_ready():
-        raise SetupError("WebDAV-монтирование не готово. Проверьте immich-family-archive.service.")
+    if not run(["systemctl", "start", "immich-family-archive.service"], timeout=110):
+        raise SetupError("Не удалось запустить immich-family-archive.service.")
+    deadline = time.monotonic() + 90
+    while not archive_mount_ready():
+        if time.monotonic() >= deadline:
+            raise SetupError("WebDAV-монтирование не готово. Проверьте immich-family-archive.service.")
+        time.sleep(2)
     admin = select_existing([u for u in users["users"] if u["isAdmin"]], selection.get("admin"), "Администратор")
     owner = next(u for u in users["users"] if u["id"] == family["owner"])
     admin_token = owner_token = None

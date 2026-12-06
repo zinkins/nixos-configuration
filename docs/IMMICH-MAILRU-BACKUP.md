@@ -218,3 +218,5 @@ Official references:
 - https://docs.immich.app/administration/backup-and-restore/
 - https://docs.immich.app/administration/system-integrity/
 - https://restic.readthedocs.io/en/stable/040_backup.html#excluding-files
+
+The archive service supervises a read-only mount and retries DNS/WebDAV failures without blocking NixOS activation. An active supervisor does not imply a mounted archive. Verify `mountpoint /mnt/immich-family-archive` and inspect `journalctl -u immich-family-archive.service` before using the external library. The setup utility waits for a real mount; unavailable cloud storage must never trigger destructive library scans. The separate restic backup remains unchanged.

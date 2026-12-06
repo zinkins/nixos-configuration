@@ -16,34 +16,40 @@ The local checkout is expected at:
 
 `nixos-config-sync.timer` starts the updater roughly every 15 minutes (and shortly after boot).
 
-For each run the updater:
+The root-owned updater validates a clean checkout, branch, origin and fast-forward history. Before accepting a new revision it verifies that the local checkout evaluates to the running system. On first adoption/manual reconciliation it also verifies an unchanged HEAD before recording success.
 
-1. verifies that `/etc/nixos` is a Git repository on `master`;
-2. refuses to continue if there are local/staged/untracked changes;
-3. verifies that `origin` points to `zinkins/nixos-configuration`;
-4. fetches `origin/master`;
-5. does nothing when the local revision is already current;
-6. refuses non-fast-forward/diverged history;
-7. runs `git pull --ff-only`;
-8. runs a full `nixos-rebuild build --flake /etc/nixos#nixos`;
-9. runs `nixos-rebuild dry-activate --flake /etc/nixos#nixos` as root;
-10. only if both preflight steps succeed, runs `nixos-rebuild switch --flake /etc/nixos#nixos` as root.
+1. Records a persistent recovery marker before changing HEAD.
+2. Refuses a different NixOS release (including downgrades) before any build or activation.
+3. Builds the candidate, retries a failed build once, then dry-activates it.
+4. Only after preflight succeeds, records activation intent and runs `switch`.
+5. Verifies the active system path, core service states, local DNS and the local Immich API before recording success.
 
-The systemd service itself runs as root, so its `dry-activate` and `switch` steps do not require interactive authentication.
+Preflight build/dry-activation failures restore the old Git checkout only, and leave the running system untouched. **Once switch begins, neither the Git checkout nor the running system is automatically rolled back.** Applications can migrate durable data before a later service fails. A failed/interrupted switch, failed health check, release change, interrupted preflight or inconsistent checkout leaves a persistent marker at `/var/lib/nixos-config-sync/blocked`. Timer checks do not attempt deployment until an administrator resolves the failure. No automatic reboot is performed.
 
-`/etc/nixos` is declared as a system-wide Git `safe.directory`. This is required when the checkout is owned by the admin user: Nix opens a local Git flake through libgit2 as root and otherwise rejects the ownership mismatch.
+The critical health checks cover SSH, DNS, PostgreSQL, Redis, Immich API, VPN services, Caddy, Jellyfin, qBittorrent and Samba. They are bounded retries, not end-to-end tests of every application or external VPN endpoint. Mail.ru archive availability is intentionally excluded. The archive supervisor retries DNS/WebDAV without making cloud availability an activation dependency. A failed independent backup or any other nonzero switch result is still reported and blocks further deployments; do not silently treat an ambiguous switch status as success.
 
-If the build or dry activation fails, the checkout is reset to the previous revision and the running system is left unchanged.
+## Recovery and release upgrades
 
-If `switch` fails, the checkout is reset to the previous revision and the updater attempts to switch back to that previous configuration.
+Inspect the marker and journal before doing anything else:
 
-The service state is stored under:
-
-```text
-/var/lib/nixos-config-sync
+```bash
+sudo cat /var/lib/nixos-config-sync/blocked
+sudo journalctl -u nixos-config-sync.service -n 150 --no-pager
+systemctl --failed
 ```
 
-Logs are kept in the systemd journal.
+For a release change, stop the timer and ensure the service is idle. Verify recoverable database and application-state backups, keep the previous generation and matching private VPN profile, check ZFS, free disk space, and console access. Fetch and fast-forward to the reviewed target commit; run a full build and inspect dry activation. Use `sudo nixos-rebuild boot --flake /etc/nixos#nixos` to prepare a new boot generation instead of hot-switching across releases. Confirm the new loader default and arrange a controlled reboot; preserve the old generation, but never assume booting it will downgrade migrated data. Check SSH, ZFS, DNS, VPN, databases, Immich and other services. Do not upgrade ZFS pool features during the migration.
+
+After a failed activation, determine which state and application versions are on disk before deciding on forward recovery or restoring a coordinated backup. Do not just run switch --rollback. Keep the candidate checkout for diagnosis. Before unblocking, ensure the checkout, running system and system profile match and critical services work; inspect failed units and logs. A preflight-only failure can be retried after correcting its cause. Only then remove the marker and resume:
+
+```bash
+sudo rm /var/lib/nixos-config-sync/blocked
+sudo systemctl reset-failed nixos-config-sync.service
+sudo systemctl start nixos-config-sync.service
+sudo systemctl start nixos-config-sync.timer
+```
+
+If units were masked via kernel boot parameters, reboot into the verified normal entry to remove that mask. Never remove the marker merely to silence an error.
 
 ## Automatic Codex and Herdr updates
 
@@ -61,7 +67,7 @@ Actions workflow) runs daily at **03:23 UTC**, or manually via
    GitHub merges only when the required **Validate** check passes.
 5. Once the PR is merged, `nixos-config-sync.timer` on the server pulls master,
    builds the full system, dry-activates and switches it (approximately every 15
-   minutes). If host preflight/activation fails, the updater rolls back.
+   minutes). A failed preflight restores Git and blocks further attempts; a failed activation retains the candidate and blocks further attempts without rollback.
 
 When a PR changes `nix/codex-package.nix`, the required **Validate** job also
 updates `codex-nixpkgs` in its temporary CI checkout and builds the complete
@@ -153,14 +159,11 @@ a PR or altering master. This is intentional: no protection bypass and no
 fallback to manual-approval bot PRs. If there is no changed input revision,
 no PR is needed.
 
-To roll back an automatically merged update, revert the merged commit via a
-new PR and let the existing sync timer apply it. New versions may still have
-runtime issues despite passing build tests; inspect the system journal if
-problems arise.
+For an automatically merged update with runtime issues, inspect the system journal and recovery marker. A corrective PR may be appropriate, but do not revert a version that has migrated persistent data without checking compatibility or restoring a coordinated backup.
 
 ## First activation
 
-Because the updater itself is part of the NixOS configuration, install this revision once manually:
+Because the updater itself is part of the NixOS configuration, install this revision once manually. For recovery from a release migration, use the controlled boot procedure above instead of invoking the old updater:
 
 ```bash
 sudo git config --global --add safe.directory /etc/nixos
