@@ -46,9 +46,45 @@ jobs:
         if: always()
         run: git diff --exit-code -- flake.lock
 
+  media-vm:
+    name: Media and VPN NixOS VM integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Require KVM
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            system-features = nixos-test benchmark big-parallel kvm
+
+      - name: Run isolated NixOS VM test
+        run: |
+          bash .github/scripts/nix-retry.sh nix build --impure --no-link --print-build-logs --expr '
+            let production = (builtins.getFlake (toString ./.)).nixosConfigurations.nixos;
+            in import ./tests/media.nix { pkgs = production.pkgs; production = production.config; }'
+
+
+      - name: Verify committed flake lock
+        if: always()
+        run: git diff --exit-code -- flake.lock
+
   validate:
     name: Validate
-    needs: byparr-vm
+    needs: [byparr-vm, media-vm]
     if: always()
     runs-on: ubuntu-24.04
     # Fresh Codex Rust builds can exceed the previous 45-minute job limit.
@@ -57,8 +93,9 @@ jobs:
     steps:
       - name: Require VM integration success
         env:
-          VM_RESULT: ${{ needs.byparr-vm.result }}
-        run: test "$VM_RESULT" = success
+          BYPARR_RESULT: ${{ needs.byparr-vm.result }}
+          MEDIA_RESULT: ${{ needs.media-vm.result }}
+        run: test "$BYPARR_RESULT" = success && test "$MEDIA_RESULT" = success
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
