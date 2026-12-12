@@ -46,18 +46,6 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send({}, status=404)
 
-    def do_POST(self):
-        # Minimal Byparr contract fixture used only for the Prowlarr
-        # local-bypass check. Real Firefox is covered by tests/byparr.nix.
-        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if self.path != "/v1" or data.get("cmd") != "request.get":
-            self.send({}, status=400)
-            return
-        self.send({"status": "ok", "message": "Success", "solution": {
-            "url": data["url"], "status": 200, "cookies": [],
-            "userAgent": "fixture", "response": "Pong"
-        }})
-
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
