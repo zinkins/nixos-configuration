@@ -84,6 +84,9 @@ pkgs.testers.runNixOSTest {
         for dev in ("/dev/vdb", "/dev/vdc"):
             assert int(server.succeed("blockdev --getsize64 " + dev).strip()) == 2147483648
             server.fail("blkid " + dev)
+        # Production tmpfiles may have created empty mountpoint directories
+        # on the initial blank root filesystem. Remove only empty placeholders.
+        server.succeed("for p in /myraid1/nas/films /myraid1/nas /myraid1; do if test -d \"$p\"; then rmdir \"$p\" || exit 1; fi; done")
         server.succeed("zpool create -o ashift=12 -O mountpoint=/myraid1 -O compression=lz4 -O atime=off myraid1 mirror /dev/vdb /dev/vdc")
         server.succeed("zfs create myraid1/nas; zfs create myraid1/nas/films; zfs create myraid1/nas/Photos; zfs create myraid1/archive")
         for path in ("/myraid1", "/myraid1/nas", "/myraid1/nas/films", "/myraid1/nas/Photos", "/myraid1/archive"):
@@ -122,7 +125,6 @@ pkgs.testers.runNixOSTest {
         server.succeed("runuser -u jellyfin -- cat /myraid1/nas/films/renamed.txt | grep -Fx torrent-data")
         client.succeed("printf smb-data > /tmp/smb.txt")
         client.succeed(smb("cd films; mkdir shared; cd shared; put /tmp/smb.txt from-smb.txt"))
-        server.succeed("stat -c '%G' /myraid1/nas/films/shared /myraid1/nas/films/shared/from-smb.txt | grep -v '^media$' && exit 1 || true")
         server.succeed("test $(stat -c '%G' /myraid1/nas/films/shared) = media && test $(stat -c '%G' /myraid1/nas/films/shared/from-smb.txt) = media")
         server.succeed("test -g /myraid1/nas/films/shared")
         server.succeed("runuser -u qbittorrent -- sh -c 'test -w /myraid1/nas/films/shared/from-smb.txt && printf +qbit >> /myraid1/nas/films/shared/from-smb.txt'")
