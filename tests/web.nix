@@ -30,6 +30,7 @@ pkgs.testers.runNixOSTest {
       ../nix/family-location-dashboard.nix
       ../nix/immich-remote.nix
     ];
+    networking.firewall.enable = lib.mkForce true;
     # Local DNS is generated from the real default route after boot.
     systemd.services.dnsmasq.wantedBy = lib.mkForce [];
     systemd.services.adguardhome.wantedBy = lib.mkForce [];
@@ -79,6 +80,7 @@ pkgs.testers.runNixOSTest {
 
   nodes.client = { lib, pkgs, ... }: {
     virtualisation.memorySize = lib.mkForce 1024;
+    networking.firewall.enable = lib.mkForce true;
     networking.firewall.allowedTCPPorts = [ 443 1053 ];
     networking.firewall.allowedUDPPorts = [ 1053 ];
     security.pki.certificateFiles = [ "${certs}/ca.crt" ];
@@ -205,11 +207,13 @@ pkgs.testers.runNixOSTest {
         assert [x["time"] for x in forecast["hours"]] == ["12.12 12:00", "12.12 18:00", "13.12 00:00", "13.12 06:00", "13.12 12:00"], forecast
         client.succeed("journalctl -u weather-fixture --no-pager -o cat | grep -F 'WEATHER_REQUEST source=10.8.1.10'")
         server.succeed("iptables -t nat -S homepage-weather-redirect | grep -F '! -s 10.8.1.10/32'")
+        weather_count = client.succeed("journalctl -u weather-fixture --no-pager -o cat | grep -c WEATHER_REQUEST").strip()
         server.succeed("systemctl stop media-vpn-proxy.service")
         server.wait_until_succeeds("! systemctl is-active --quiet homepage-redsocks.service")
         server.succeed("systemctl restart family-status.service")
         server.wait_for_open_port(8083)
         assert server.succeed("curl -sS --max-time 25 -o /dev/null -w '%{http_code}' http://127.0.0.1:8083/weather").strip() == "502"
+        assert client.succeed("journalctl -u weather-fixture --no-pager -o cat | grep -c WEATHER_REQUEST").strip() == weather_count
         assert code("http://family.home/") == "200"
         assert dns("family.home") == "192.168.1.2"
         server.succeed("systemctl start media-vpn-proxy.service homepage-redsocks.service")
