@@ -6,6 +6,8 @@ let
   qbittorrentConfig = "${qbittorrentProfile}/qBittorrent/config/qBittorrent.conf";
 in
 {
+  imports = [ ./prowlarr.nix ];
+
   # Shared group: qBittorrent writes the files and Jellyfin reads them.
   users.groups.media = { };
 
@@ -25,20 +27,6 @@ in
     "render"
     "video"
   ];
-
-  # Manual torrent search / indexer management.
-  # LAN Web access is exposed through Caddy at http://prowlarr.home.
-  # In Prowlarr, selected torrent indexers use the SOCKS5 proxy
-  # 127.0.0.1:1080 (tag: vpn). Cloudflare-protected indexers can additionally
-  # use Byparr/FlareSolverr (tag: cloudflare); see BYPARR.md.
-  services.prowlarr = {
-    enable = true;
-    openFirewall = false;
-    settings = {
-      server.bindaddress = "*";
-      log.analyticsEnabled = false;
-    };
-  };
 
   # Torrent downloads stay on the normal host network. The AmneziaWG module
   # deliberately does not install a default VPN route, so peer traffic is not
