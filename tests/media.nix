@@ -1,4 +1,4 @@
-{ pkgs, production }:
+{ pkgs, production, imageFile, expectedImageId }:
 let
   # The private key belongs only to a synthetic test CA/endpoint. Never
   # install it in production or trust it outside these isolated VMs.
@@ -17,14 +17,27 @@ EXT
     openssl x509 -req -days 3650 -in server.csr -CA "$out/ca.crt"       -CAkey ca.key -CAcreateserial -out "$out/server.crt" -extfile extensions
     chmod 0644 "$out/server.key"
   '';
+  nssMountSuffix = ":/etc/byparr-nss-profile:ro";
+  productionMounts = production.virtualisation.oci-containers.containers.byparr.volumes;
+  nssMount = pkgs.lib.findFirst (pkgs.lib.hasSuffix nssMountSuffix)
+    (throw "Production Byparr NSS profile mount missing") productionMounts;
+  testNss = pkgs.runCommand "media-test-nss-profile" {
+    nativeBuildInputs = [ pkgs.nssTools ];
+  } ''
+    mkdir -p "$out"
+    cp -R ${pkgs.lib.removeSuffix nssMountSuffix nssMount}/. "$out/"
+    chmod -R u+w "$out"
+    certutil -A -d "sql:$out" -n "Isolated media VM test CA" -t "C,," -i ${fixtureCert}/ca.crt
+    certutil -L -d "sql:$out" | grep -F 'emSign ECC Root CA - G3' | grep -F 'p,p,p'
+  '';
 in
 pkgs.testers.runNixOSTest {
   imports = [ (import ./common.nix { inherit production; }) ];
   name = "media-vpn-production-vm";
   globalTimeout = pkgs.lib.mkForce 1200;
 
-  nodes.machine = { lib, pkgs, ... }: {
-    imports = [ ../nix/media.nix ../nix/amnezia.nix ];
+  nodes.machine = { config, lib, pkgs, ... }: {
+    imports = [ ../nix/media.nix ../nix/amnezia.nix ../nix/byparr.nix ];
     # No physical Intel GPU. The same Jellyfin service runs in software mode.
     hardware.graphics.enable = lib.mkForce false;
     hardware.graphics.extraPackages = lib.mkForce [];
@@ -42,14 +55,25 @@ pkgs.testers.runNixOSTest {
     environment.systemPackages = [
       pkgs.curl pkgs.jq pkgs.iproute2 pkgs.python3 pkgs.openssl
     ];
-    # Test local bypass with a contract fixture; the separate Byparr VM
-    # already verifies the actual container and browser.
-    systemd.services.byparr-contract = {
-      wantedBy = [ "multi-user.target" ];
-      serviceConfig = {
-        ExecStart = "${pkgs.python3}/bin/python3 ${./media-fixture.py} --bind 127.0.0.1 --port 8191";
-        DynamicUser = true;
+    # Use the actual Byparr image and module. Only the test CA is added
+    # to the isolated guest's system and Firefox trust stores.
+    virtualisation.podman = {
+      inherit (production.virtualisation.podman) package extraPackages extraRuntimes;
+    };
+    virtualisation.oci-containers.containers.byparr = {
+      inherit imageFile;
+      pull = "never";
+      autoStart = lib.mkForce false;
+      environment = {
+        BROWSER_TIMEZONE = "UTC";
+        BROWSER_LOCALE = "en-US";
       };
+      volumes = lib.mkForce (map (mount:
+        if lib.hasSuffix nssMountSuffix mount then "${testNss}${nssMountSuffix}"
+        else if lib.hasSuffix ":/etc/ssl/certs/ca-certificates.crt:ro" mount
+        then "${config.security.pki.caBundle}:/etc/ssl/certs/ca-certificates.crt:ro"
+        else mount
+      ) productionMounts);
     };
   };
 
@@ -97,6 +121,10 @@ pkgs.testers.runNixOSTest {
         exitnode.succeed("journalctl -u servarr-fixture --no-pager -o cat | grep '10.250.0.2.*GET /v1/ping'")
 
     with subtest("Run real media services and preserve existing host configuration"):
+        machine.succeed("systemctl start podman-byparr.service", timeout=180)
+        machine.wait_until_succeeds("curl -fsS --max-time 5 http://127.0.0.1:8191/openapi.json >/dev/null", timeout=300)
+        actual = machine.succeed("podman inspect byparr --format '{{.Image}}'").strip()
+        assert actual.removeprefix("sha256:") == "${expectedImageId}".removeprefix("sha256:"), actual
         machine.wait_for_unit("qbittorrent.service")
         machine.wait_for_unit("jellyfin.service")
         machine.wait_until_succeeds("curl -fsS http://127.0.0.1:8080/api/v2/app/version")
@@ -122,7 +150,8 @@ pkgs.testers.runNixOSTest {
         for endpoint in ("/v1/update/master", "/v1/time", "/master/12/package.zip"):
             exitnode.succeed("journalctl -u servarr-fixture --no-pager -o cat | grep " + shlex.quote("10.250.0.2.*GET " + endpoint))
         exitnode.fail("journalctl -u servarr-fixture --no-pager -o cat | grep 'GET /must-not-install.tar.gz'")
-        machine.succeed(api + " local", timeout=100)
+        machine.succeed(api + " local", timeout=120)
+        machine.succeed("journalctl -u podman-byparr --no-pager -o cat | grep 'POST /v1 HTTP/1.1.*200 OK'")
 
     with subtest("No fallback if the IPv4 tunnel route disappears"):
         machine.succeed("ip -4 route del default dev awg0 table 51820")
@@ -137,11 +166,15 @@ pkgs.testers.runNixOSTest {
         machine.wait_until_succeeds("! systemctl is-active --quiet media-vpn-proxy.service")
         machine.fail("curl -fsS --max-time 5 --socks5-hostname 127.0.0.1:1080 " + fixture)
         machine.succeed(api + " failure", timeout=100)
-        machine.succeed(api + " local", timeout=100)
+        machine.succeed(api + " qbittorrent", timeout=100)
+        machine.wait_until_succeeds("! systemctl is-active --quiet podman-byparr.service")
         machine.succeed("curl -fsS --max-time 5 " + fixture + " | grep Pong")
         machine.succeed("systemctl start amneziawg.service media-vpn-proxy.service")
         machine.wait_for_open_port(1080)
         machine.wait_until_succeeds("curl -fsS --max-time 5 --socks5-hostname 127.0.0.1:1080 " + fixture)
         machine.succeed(api + " update", timeout=100)
+        machine.succeed("systemctl start podman-byparr.service", timeout=180)
+        machine.wait_until_succeeds("curl -fsS --max-time 5 http://127.0.0.1:8191/openapi.json >/dev/null", timeout=300)
+        machine.succeed(api + " local", timeout=120)
   '';
 }
