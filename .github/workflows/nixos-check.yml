@@ -131,6 +131,7 @@ jobs:
         run: test "$BYPARR_RESULT" = success && test "$MEDIA_RESULT" = success && test "$STORAGE_RESULT" = success
 
       - name: Checkout repository
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -159,7 +160,7 @@ jobs:
       # Printing the diff also allows a draft release upgrade to capture the
       # candidate's real revision and NAR hash without guessing them.
       - name: Verify committed flake lock
-        if: always()
+        if: always() && steps.checkout.outcome == 'success'
         run: git diff --exit-code -- flake.lock
 
       # Validate the actual update candidate when the Codex package recipe changes,
