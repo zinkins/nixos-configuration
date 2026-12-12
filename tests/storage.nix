@@ -58,8 +58,9 @@ pkgs.testers.runNixOSTest {
     ];
   };
 
-  nodes.client = { pkgs, ... }: {
-    virtualisation.memorySize = 1024;
+  nodes.client = { lib, pkgs, ... }: {
+    # Override the shared VM memory budget for the lightweight SMB client.
+    virtualisation.memorySize = lib.mkForce 1024;
     environment.systemPackages = [ pkgs.samba pkgs.iproute2 ];
   };
 
