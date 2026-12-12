@@ -58,11 +58,14 @@ endpoints, certificates and data are substituted. The test CA must never
 be trusted in production.
 
 The scenarios verify proxy settings and credential preservation across
-reconciliation and restart, successful update/health/definition commands
+reconciliation and restart, successful health/definition commands
 with fixture requests received from the tunnel source, direct local
-provider checks, no self-installation despite a newer fixture release,
-and fail-closed IPv4 routing when the tunnel route disappears.
-Stopping the tunnel must interrupt external requests, while qBittorrent
+provider checks, the externally managed package policy, and fail-closed
+IPv4 routing when the tunnel route disappears. ApplicationUpdateCheck
+is intentionally not run: application updates are managed by NixOS.
+The fixture returns no available update for any incidental CheckHealth
+request.
+Stopping the tunnel must prevent indexer definition downloads, while qBittorrent
 and the host's direct route remain available. Restarting restores the
 proxy and Byparr.
 
