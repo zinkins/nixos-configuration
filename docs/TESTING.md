@@ -10,8 +10,8 @@ VPN configuration, personal data or production auto-update process.
 ## CI gates
 
 `.github/workflows/nixos-check.yml` runs on PRs to master and pushes to master.
-The Byparr, Media/VPN and Storage NixOS VM integration jobs run on
-GitHub-hosted Linux runners with KVM. All three results gate the required **Validate**
+The Byparr, Media/VPN, Storage and Immich NixOS VM integration jobs run on
+GitHub-hosted Linux runners with KVM. All four results gate the required **Validate**
 check: a failed, skipped or cancelled VM job does not count as success.
 The Validate job then runs the existing updater tests, flake check and full
 system build. No branch protection bypass or deployment is introduced.
@@ -19,7 +19,8 @@ system build. No branch protection bypass or deployment is introduced.
 The Byparr job has a 60-minute CI timeout and a 15-minute guest test timeout.
 The Media/VPN job allows 120 minutes for the patched Prowlarr build and
 20 minutes for the guest test. The Storage job allows 90 minutes in CI
-and 20 minutes in the guest.
+and 20 minutes in the guest. The Immich job allows 120 minutes in CI
+and 30 minutes in the guest.
 These checks run even for lock-file updates; a broken registry or unavailable KVM
 is a test failure, not a reason to silently skip validation.
 
@@ -99,6 +100,45 @@ media acceleration, and disabling unrelated external services are test
 overrides. The Sanoid timer is not allowed to race explicit test steps;
 the actual snapshot unit and production dataset policy are exercised.
 
+## Fourth scenario: Immich, PostgreSQL, Redis and recovery
+
+`tests/immich.nix` uses the real production Immich, storage preparation,
+archive mount, Restic backup and operator modules and both locked Nixpkgs
+inputs. The server guest creates a disposable 16 GiB sparse QEMU ZFS disk.
+A second guest runs an isolated WebDAV server with synthetic photographs.
+The real Mail.ru hostname is mapped to that guest only; no production
+credentials or public cloud requests are required.
+
+The test checks:
+
+- fail-closed storage preparation when ZFS is absent or contains an
+  existing collection belonging to another user; private media permissions;
+- real PostgreSQL and Redis socket connectivity, initial Immich schema
+  migrations, all required PostgreSQL extensions, vector/vchord version
+  consistency and database collation version consistency;
+- real HTTP uploads and thumbnail generation, duplicate detection,
+  two normal user accounts plus an admin, private asset access and
+  shared album permissions;
+- the production read-only rclone mount, external library indexing
+  without copying the original into managed storage, and persistence
+  after service restart;
+- the actual encrypted Restic backup via rclone/WebDAV, PostgreSQL custom
+  dump, exclusion of regenerable data while preserving integrity markers,
+  cleanup of the staged dump and successful-backup marker;
+- local uploads during a WebDAV outage, failure of the backup without
+  advancing the success marker, and recovery after WebDAV comes back;
+- restore of the actual Restic snapshot, pg_restore into a fresh test
+  database, and restart of Immich with restored media and database,
+  checking the same users, album and original bytes through the API.
+
+Machine learning and scheduled jobs are disabled in this isolated test
+to avoid downloads and races; the backup and archive services are
+started explicitly with their production commands. The database starts
+fresh, so migrations from a populated older Immich version, PostgreSQL
+major-version transitions, concurrent-upload backup consistency,
+real Mail.ru behavior, public HTTPS, and ML inference remain outside
+this scenario. No production database or data are mutated.
+
 ## Run locally
 
 From the repository root on x86_64 Linux with Nix flakes, Docker and
@@ -112,6 +152,11 @@ bash tests/run-byparr-vm.sh media
 nix build --impure --no-link --print-build-logs --expr '
   let production = (builtins.getFlake (toString ./.)).nixosConfigurations.nixos;
   in import ./tests/storage.nix { pkgs = production.pkgs; production = production.config; }'
+
+# Immich uses its separately pinned package input; no Docker needed.
+nix build --impure --no-link --print-build-logs --expr '
+  let flake = builtins.getFlake (toString ./.); production = flake.nixosConfigurations.nixos;
+  in import ./tests/immich.nix { inherit (flake) inputs; pkgs = production.pkgs; production = production.config; }'
 ```
 
 Nix must be configured with the `nixos-test` and `kvm` system features.
@@ -123,10 +168,10 @@ archive is staged explicitly.
 
 ## Next scenarios (not implemented yet)
 
-1. Immich: real PostgreSQL and Redis, synthetic database and migrations.
-2. DNS, reverse proxy and web applications with local fixtures.
-3. Upgrade and rollback: boot a prior generation with synthetic state,
-   switch to the candidate configuration and verify recovery.
+1. DNS, reverse proxy and web applications with local fixtures.
+2. Upgrade and rollback: boot a prior generation with synthetic state,
+   switch to the candidate configuration and verify recovery, including
+   a populated Immich database across package upgrades.
 
 Keep scenarios small and independent; reuse production modules rather
 than copying the full hardware-specific host configuration. A successful

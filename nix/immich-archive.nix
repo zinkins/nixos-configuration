@@ -22,7 +22,7 @@ let
     ${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root ${cache}
     # NetworkManager's online target does not guarantee working DNS.
     for attempt in 1 2 3 4 5; do
-      if ${pkgs.coreutils}/bin/timeout 5s ${pkgs.glibc.bin}/bin/getent ahostsv4 webdav.cloud.mail.ru >/dev/null; then
+      if ${pkgs.coreutils}/bin/timeout 5s ${pkgs.glibc.getent}/bin/getent ahostsv4 webdav.cloud.mail.ru >/dev/null; then
         break
       fi
       if [ "$attempt" = 5 ]; then
