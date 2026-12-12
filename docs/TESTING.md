@@ -87,8 +87,8 @@ archive), single-file snapshot recovery verified by SHA-256, and clean
 export followed by automatic import after reboot. It exercises SMB from
 another guest with disposable credentials, rejects unauthorized users,
 guest access and an out-of-LAN source, and verifies read/write/rename/delete,
-the setgid media group, and read/write access under the qBittorrent and
-Jellyfin service accounts. Both media services actually start and their
+the setgid media group, and qBittorrent write access and Jellyfin read access under their real
+service accounts. Both media services actually start and their
 local APIs are checked; a live torrent transfer, Jellyfin library scan
 and GPU transcoding are not part of this test.
 
