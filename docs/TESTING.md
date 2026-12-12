@@ -10,16 +10,17 @@ VPN configuration, personal data or production auto-update process.
 ## CI gates
 
 `.github/workflows/nixos-check.yml` runs on PRs to master and pushes to master.
-The Byparr and Media/VPN NixOS VM integration jobs run on GitHub-hosted
-Linux runners with KVM. Both results gate the existing required **Validate**
+The Byparr, Media/VPN and Storage NixOS VM integration jobs run on
+GitHub-hosted Linux runners with KVM. All three results gate the required **Validate**
 check: a failed, skipped or cancelled VM job does not count as success.
 The Validate job then runs the existing updater tests, flake check and full
 system build. No branch protection bypass or deployment is introduced.
 
 The Byparr job has a 60-minute CI timeout and a 15-minute guest test timeout.
 The Media/VPN job allows 120 minutes for the patched Prowlarr build and
-20 minutes for the guest test.
-It runs even for lock-file updates; a broken registry or unavailable KVM
+20 minutes for the guest test. The Storage job allows 90 minutes in CI
+and 20 minutes in the guest.
+These checks run even for lock-file updates; a broken registry or unavailable KVM
 is a test failure, not a reason to silently skip validation.
 
 ## First scenario: Byparr
@@ -72,6 +73,32 @@ proxy and Byparr.
 This checks the controlled tunnel topology, not the live external VPN
 provider, Cloudflare challenges, or all possible IPv6/DNS paths.
 
+## Third scenario: storage and SMB
+
+`tests/storage.nix` uses two isolated guests. The storage guest imports
+the real ZFS/Sanoid, Samba, media and Homepage modules and the production
+kernel/ZFS package. It creates a new mirror named `myraid1` on two blank
+2 GiB QEMU disk images. No physical devices, host data, live credentials
+or production hardware module are imported.
+
+The test covers the dataset hierarchy and property inheritance, the
+real Sanoid unit (automatic snapshots of NAS/Photos but not films or
+archive), single-file snapshot recovery verified by SHA-256, and clean
+export followed by automatic import after reboot. It exercises SMB from
+another guest with disposable credentials, rejects unauthorized users,
+guest access and an out-of-LAN source, and verifies read/write/rename/delete,
+the setgid media group, and read/write access under the qBittorrent and
+Jellyfin service accounts. Both media services actually start and their
+local APIs are checked; a live torrent transfer, Jellyfin library scan
+and GPU transcoding are not part of this test.
+
+The real `family-status` endpoint is checked against ZFS snapshot counts
+and space from the actual pool, plus ARC and missing-pool reporting.
+Only a smaller VM ARC limit, initial blank-disk provisioning, software
+media acceleration, and disabling unrelated external services are test
+overrides. The Sanoid timer is not allowed to race explicit test steps;
+the actual snapshot unit and production dataset policy are exercised.
+
 ## Run locally
 
 From the repository root on x86_64 Linux with Nix flakes, Docker and
@@ -80,6 +107,11 @@ access to /dev/kvm:
 ```bash
 bash tests/run-byparr-vm.sh
 bash tests/run-byparr-vm.sh media
+
+# Storage does not require the OCI image or Docker.
+nix build --impure --no-link --print-build-logs --expr '
+  let production = (builtins.getFlake (toString ./.)).nixosConfigurations.nixos;
+  in import ./tests/storage.nix { pkgs = production.pkgs; production = production.config; }'
 ```
 
 Nix must be configured with the `nixos-test` and `kvm` system features.
@@ -91,11 +123,9 @@ archive is staged explicitly.
 
 ## Next scenarios (not implemented yet)
 
-1. Storage and media: temporary virtual disks, ZFS datasets, snapshots,
-   Samba and Jellyfin access checks.
-2. Immich: real PostgreSQL and Redis, synthetic database and migrations.
-3. DNS, reverse proxy and web applications with local fixtures.
-4. Upgrade and rollback: boot a prior generation with synthetic state,
+1. Immich: real PostgreSQL and Redis, synthetic database and migrations.
+2. DNS, reverse proxy and web applications with local fixtures.
+3. Upgrade and rollback: boot a prior generation with synthetic state,
    switch to the candidate configuration and verify recovery.
 
 Keep scenarios small and independent; reuse production modules rather
