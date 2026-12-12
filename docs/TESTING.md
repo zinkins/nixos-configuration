@@ -10,8 +10,8 @@ VPN configuration, personal data or production auto-update process.
 ## CI gates
 
 `.github/workflows/nixos-check.yml` runs on PRs to master and pushes to master.
-The Byparr, Media/VPN, Storage and Immich NixOS VM integration jobs run on
-GitHub-hosted Linux runners with KVM. All four results gate the required **Validate**
+The Byparr, Media/VPN, Storage, Immich and Web NixOS VM integration jobs run on
+GitHub-hosted Linux runners with KVM. All five results gate the required **Validate**
 check: a failed, skipped or cancelled VM job does not count as success.
 The Validate job then runs the existing updater tests, flake check and full
 system build. No branch protection bypass or deployment is introduced.
@@ -20,7 +20,8 @@ The Byparr job has a 60-minute CI timeout and a 15-minute guest test timeout.
 The Media/VPN job allows 120 minutes for the patched Prowlarr build and
 20 minutes for the guest test. The Storage job allows 90 minutes in CI
 and 20 minutes in the guest. The Immich job allows 120 minutes in CI
-and 30 minutes in the guest.
+and 30 minutes in the guest. The Web job allows 120 minutes in CI
+and 20 minutes in the guest.
 These checks run even for lock-file updates; a broken registry or unavailable KVM
 is a test failure, not a reason to silently skip validation.
 
@@ -139,6 +140,38 @@ major-version transitions, concurrent-upload backup consistency,
 real Mail.ru behavior, public HTTPS, and ML inference remain outside
 this scenario. No production database or data are mutated.
 
+## Fifth scenario: DNS, Caddy and Homepage
+
+`tests/web.nix` imports the production AdGuard Home/dnsmasq, Caddy,
+Homepage, family-status, school-diary, family-location and Immich
+remote-access/Fail2ban modules. Two isolated guests use the actual LAN
+firewall and a synthetic external DNS upstream. Tests check:
+
+- Dynamic dnsmasq records from the default-route interface, UDP/TCP
+  DNS through AdGuard, split DNS for local and public names, unknown
+  local names not forwarded to the external upstream, filtering, restart,
+  and AdGuard admin authentication with disposable credentials.
+- Local HTTP virtual host routing, qBittorrent Host/Origin/Referer
+  rewrites, and denial of direct LAN access to private backend ports.
+- Real Homepage rendering/API and Host allow-list; real diary
+  import, origin validation and persistence; the local location
+  page and API without 2GIS credentials; status when ZFS is absent.
+- Real redsocks and the production iptables redirect rules for the
+  weather endpoint, using a local source-bound SOCKS5 fixture and
+  HTTPS weather server. Check timestamped rows, source address,
+  no direct weather fallback during proxy outage, and recovery.
+- Real Caddy TLS routing with a disposable CA, separate public share
+  and mobile backend routes, activation marker, blocked public admin
+  signup, HSTS, forwarded IP replacement and real Fail2ban login jail.
+
+Only external DNS, online filter lists/services, weather, the VPN exit,
+and upstream application responses are substituted. The real media and
+Immich applications are covered in the earlier VMs. The TLS certificates
+and credentials here are deliberately synthetic; real ACME issuance,
+Quad9 DNS-over-TLS, 2GIS data, public share application authorization,
+browser rendering of individual widgets and the home router's WAN
+forwarding/firewall are not validated by this scenario.
+
 ## Run locally
 
 From the repository root on x86_64 Linux with Nix flakes, Docker and
@@ -157,6 +190,11 @@ nix build --impure --no-link --print-build-logs --expr '
 nix build --impure --no-link --print-build-logs --expr '
   let flake = builtins.getFlake (toString ./.); production = flake.nixosConfigurations.nixos;
   in import ./tests/immich.nix { inherit (flake) inputs; pkgs = production.pkgs; production = production.config; }'
+
+# DNS / web integration does not require Docker.
+nix build --impure --no-link --print-build-logs --expr '
+  let flake = builtins.getFlake (toString ./.); production = flake.nixosConfigurations.nixos;
+  in import ./tests/web.nix { inherit (flake) inputs; pkgs = production.pkgs; production = production.config; }'
 ```
 
 Nix must be configured with the `nixos-test` and `kvm` system features.
@@ -168,8 +206,7 @@ archive is staged explicitly.
 
 ## Next scenarios (not implemented yet)
 
-1. DNS, reverse proxy and web applications with local fixtures.
-2. Upgrade and rollback: boot a prior generation with synthetic state,
+1. Upgrade and rollback: boot a prior generation with synthetic state,
    switch to the candidate configuration and verify recovery, including
    a populated Immich database across package upgrades.
 

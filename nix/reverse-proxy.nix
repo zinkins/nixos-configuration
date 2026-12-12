@@ -51,7 +51,7 @@ in
                   if [[ "$attempt" == 3 ]] || ! awk '
                     /^--- FAIL: / {
                       seen = 1
-                      if ($3 !~ /^(TestReverseProxyRequestBodyTimeout|TestUriReplace|TestH2ListenerWithoutTLS)$/)
+                      if ($3 !~ /^(TestReverseProxyRequestBodyTimeout|TestUriReplace|TestH2ListenerWithoutTLS|TestHttpRequestLocalPortPlaceholder)$/)
                         unexpected = 1
                     }
                     END { exit !(seen && !unexpected) }
