@@ -45,6 +45,7 @@ in {
   systemd.services.prowlarr-configure = {
     description = "Reconcile Prowlarr global SOCKS5 configuration";
     after = [ "prowlarr.service" ];
+    unitConfig.ConditionPathExists = "!/run/nixos-config-sync/hold-optional";
     serviceConfig = {
       Type = "oneshot";
       ExecCondition = "${pkgs.systemd}/bin/systemctl is-active --quiet prowlarr.service";
