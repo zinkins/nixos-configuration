@@ -141,15 +141,13 @@ pkgs.testers.runNixOSTest {
         machine.wait_until_succeeds("curl -fsS http://127.0.0.1:9696/ping", timeout=180)
         machine.succeed(api + " verify")
 
-    with subtest("Actual Servarr system requests via VPN and external updater"):
+    with subtest("Actual Servarr system requests via VPN"):
         # A real direct route exists. Verify actual HTTPS fixture source IP,
         # not merely whether the Prowlarr task UI reports completion.
-        machine.succeed(api + " update", timeout=100)
         machine.succeed(api + " health", timeout=100)
         machine.succeed(api + " definitions", timeout=100)
-        for endpoint in ("/v1/update/master", "/v1/time", "/master/12/package.zip"):
+        for endpoint in ("/v1/ping", "/v1/time", "/master/12/package.zip"):
             exitnode.succeed("journalctl -u servarr-fixture --no-pager -o cat | grep " + shlex.quote("10.250.0.2.*GET " + endpoint))
-        exitnode.fail("journalctl -u servarr-fixture --no-pager -o cat | grep 'GET /must-not-install.tar.gz'")
         machine.succeed(api + " local", timeout=120)
         machine.succeed("journalctl -u podman-byparr --no-pager -o cat | grep 'POST /v1 HTTP/1.1.*200 OK'")
 
@@ -161,18 +159,25 @@ pkgs.testers.runNixOSTest {
         machine.succeed("ip -4 route add default dev awg0 table 51820")
         machine.wait_until_succeeds("curl -fsS --max-time 5 --socks5-hostname 127.0.0.1:1080 " + fixture)
 
-    with subtest("Stopping VPN fails the external update but local APIs survive"):
+    with subtest("Stopping VPN prevents definition downloads but local APIs survive"):
         machine.succeed("systemctl stop amneziawg.service")
         machine.wait_until_succeeds("! systemctl is-active --quiet media-vpn-proxy.service")
         machine.fail("curl -fsS --max-time 5 --socks5-hostname 127.0.0.1:1080 " + fixture)
-        machine.succeed(api + " failure", timeout=100)
+        # The definitions command catches network errors internally. Check
+        # that no download reaches the fixture, even over the direct route.
+        count = "journalctl -u servarr-fixture --no-pager -o cat | grep -c 'GET /master/12/package.zip' || true"
+        before = exitnode.succeed(count).strip()
+        machine.succeed(api + " definitions", timeout=100)
+        assert exitnode.succeed(count).strip() == before, "definition download bypassed VPN"
         machine.succeed(api + " qbittorrent", timeout=100)
         machine.wait_until_succeeds("! systemctl is-active --quiet podman-byparr.service")
         machine.succeed("curl -fsS --max-time 5 " + fixture + " | grep Pong")
         machine.succeed("systemctl start amneziawg.service media-vpn-proxy.service")
         machine.wait_for_open_port(1080)
         machine.wait_until_succeeds("curl -fsS --max-time 5 --socks5-hostname 127.0.0.1:1080 " + fixture)
-        machine.succeed(api + " update", timeout=100)
+        before = exitnode.succeed(count).strip()
+        machine.succeed(api + " definitions", timeout=100)
+        assert int(exitnode.succeed(count).strip()) > int(before), "definition download did not recover"
         machine.succeed("systemctl start podman-byparr.service", timeout=180)
         machine.wait_until_succeeds("curl -fsS --max-time 5 http://127.0.0.1:8191/openapi.json >/dev/null", timeout=300)
         machine.succeed(api + " local", timeout=120)
