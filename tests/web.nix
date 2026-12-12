@@ -39,7 +39,7 @@ pkgs.testers.runNixOSTest {
     # Replace external upstream and online filter downloads only; retain
     # actual split-DNS, listener and filtering configuration.
     services.adguardhome.settings = {
-      users = lib.mkForce [];
+      users = lib.mkForce [{ name = "vm-user"; password = "$2y$10$XxSpWdRtSlBIytDl1QLXquZgY3Mu7nVzAmV67nGIE9PZo5QEMzGYW"; }];
       dns.upstream_dns = lib.mkForce [
         "[/home/]127.0.0.1:5353"
         "[/immich.zinkin.me/photos.zinkin.me/]127.0.0.1:5353"
@@ -168,6 +168,8 @@ pkgs.testers.runNixOSTest {
         assert payload["origin"] == "http://127.0.0.1:8080", payload
         assert payload["referer"] == "http://127.0.0.1:8080/", payload
         assert code("http://adguard.home/") in ("200", "302", "303")
+        assert code("http://adguard.home/control/status") in ("401", "403", "302", "303")
+        assert code("http://adguard.home/control/status", "-u vm-user:vm-only-adguard-password") == "200"
         for port in (3000, 8080, 8082, 8083, 8084, 8085, 8096, 9696, 2283, 3125):
             client.fail("curl --noproxy '*' -sS --connect-timeout 1 --max-time 2 http://192.168.1.2:" + str(port))
 
