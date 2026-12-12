@@ -135,6 +135,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("Real Sanoid snapshots and selective policy"):
         server.succeed("dd if=/dev/urandom of=/myraid1/nas/Photos/recover.bin bs=1M count=8 status=none")
+        server.succeed("dd if=/dev/urandom of=/myraid1/nas/Photos/deleted.bin bs=1M count=8 status=none")
         original = server.succeed("sha256sum /myraid1/nas/Photos/recover.bin").split()[0]
         server.succeed("zfs snapshot myraid1/nas/Photos@manual-recovery")
         server.succeed("systemctl start --wait sanoid.service")
@@ -142,10 +143,10 @@ pkgs.testers.runNixOSTest {
         assert any(s.startswith("myraid1/nas@autosnap_") for s in snapshots), snapshots
         assert any(s.startswith("myraid1/nas/Photos@autosnap_") for s in snapshots), snapshots
         assert not any(s.startswith(("myraid1/nas/films@", "myraid1/archive@", "myraid1@")) for s in snapshots), snapshots
-        server.succeed("rm /myraid1/nas/Photos/recover.bin; zpool sync myraid1")
+        server.succeed("rm /myraid1/nas/Photos/recover.bin /myraid1/nas/Photos/deleted.bin; zpool sync myraid1")
         server.succeed("test ! -e /myraid1/nas/Photos/recover.bin")
         # Restore a single file rather than rolling back the entire dataset.
-        server.succeed("cp /myraid1/nas/Photos/.zfs/snapshot/manual-recovery/recover.bin /myraid1/nas/Photos/recovered.bin")
+        server.succeed("cp --reflink=never /myraid1/nas/Photos/.zfs/snapshot/manual-recovery/recover.bin /myraid1/nas/Photos/recovered.bin")
         assert server.succeed("sha256sum /myraid1/nas/Photos/recovered.bin").split()[0] == original
         # The snapshot remains usable after restoration.
         server.succeed("zfs list -H -t snapshot myraid1/nas/Photos@manual-recovery")
