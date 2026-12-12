@@ -1,6 +1,11 @@
 { config, pkgs, ... }:
 
 let
+  byparrSeccomp = import ./byparr-seccomp.nix {
+    inherit pkgs;
+    podman = config.virtualisation.podman.package;
+  };
+
   # The anti-detect Firefox has a separate NSS CA store. Generate
   # an explicit negative-trust record for the compromised-chain root.
   # Firefox's cert9.db trust overrides are scoped to each browser profile.
@@ -65,6 +70,7 @@ in
         "--network=host"
         "--shm-size=512m"
         "--security-opt=no-new-privileges"
+        "--security-opt=seccomp=${byparrSeccomp}"
         "--cap-drop=ALL"
         "--pids-limit=512"
       ];
