@@ -3,6 +3,9 @@
 # Docker is only an image transport; all service execution is inside NixOS.
 set -euo pipefail
 
+export VM_SCENARIO="${1:-byparr}"
+case "$VM_SCENARIO" in byparr|media) ;; *) echo "Unknown scenario" >&2; exit 2 ;; esac
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -22,7 +25,7 @@ nix build --impure --no-link --print-build-logs --expr '
   let
     flake = builtins.getFlake (toString ./.);
     production = flake.nixosConfigurations.nixos;
-  in import ./tests/byparr.nix {
+  in import (./tests + ("/" + builtins.getEnv "VM_SCENARIO" + ".nix")) {
     pkgs = production.pkgs;
     production = production.config;
     imageFile = builtins.storePath (builtins.getEnv "BYPARR_IMAGE_FILE");
