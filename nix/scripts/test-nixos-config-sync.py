@@ -59,7 +59,8 @@ elif n == "nixos-rebuild":
     else: sys.exit(99)
 elif n == "systemctl":
     optional = {"immich-family-archive.service", "restic-backups-immich-mailru.service",
-                "media-vpn-proxy.service", "podman-byparr.service", "homepage-redsocks.service"}
+                "media-vpn-proxy.service", "podman-byparr.service", "homepage-redsocks.service",
+                "prowlarr-configure.service"}
     if a[0] == "show":
         print("activating" if mode == "backup-active" and a[-1] == "restic-backups-immich-mailru.service" else "inactive")
     elif a[0] == "stop":
@@ -130,10 +131,13 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("Optional media-vpn-proxy.service: failed", r.stdout)
         self.assertIn("Optional podman-byparr.service: failed", r.stdout)
+        self.assertIn("Optional prowlarr-configure.service: failed", r.stdout)
         calls = self.calls()
         self.assertLess(calls.index("systemctl stop media-vpn-proxy.service"), calls.index("nixos-rebuild switch "))
         self.assertLess(calls.index("nixos-rebuild switch "), calls.index("systemctl start --no-block media-vpn-proxy.service"))
         self.assertNotIn("systemctl is-active --quiet media-vpn-proxy.service", calls)
+        self.assertLess(calls.index("systemctl stop prowlarr-configure.service"), calls.index("nixos-rebuild switch "))
+        self.assertLess(calls.index("nixos-rebuild switch "), calls.index("systemctl start --no-block prowlarr-configure.service"))
         self.assertFalse((self.p / "runtime/hold-optional").exists())
 
     def test_running_backup_defers_without_interrupting_it(self):
