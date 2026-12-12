@@ -10,13 +10,15 @@ VPN configuration, personal data or production auto-update process.
 ## CI gates
 
 `.github/workflows/nixos-check.yml` runs on PRs to master and pushes to master.
-The Byparr NixOS VM integration job runs on a GitHub-hosted Linux runner
-with KVM. Its result gates the existing required **Validate** check:
-a failed, skipped or cancelled VM job does not count as success.
+The Byparr and Media/VPN NixOS VM integration jobs run on GitHub-hosted
+Linux runners with KVM. Both results gate the existing required **Validate**
+check: a failed, skipped or cancelled VM job does not count as success.
 The Validate job then runs the existing updater tests, flake check and full
 system build. No branch protection bypass or deployment is introduced.
 
-The VM job has a 60-minute CI timeout and a 15-minute guest test timeout.
+The Byparr job has a 60-minute CI timeout and a 15-minute guest test timeout.
+The Media/VPN job allows 120 minutes for the patched Prowlarr build and
+20 minutes for the guest test.
 It runs even for lock-file updates; a broken registry or unavailable KVM
 is a test failure, not a reason to silently skip validation.
 
@@ -45,6 +47,31 @@ reproducibility improvement.
 The separate Docker/NSS test still exercises real certificate rejection.
 It is complementary, not a replacement for the NixOS VM test.
 
+## Second scenario: media and VPN
+
+`tests/media.nix` imports the production media, Byparr and AmneziaWG
+modules into two isolated NixOS guests. It generates disposable tunnel
+keys, a test-only TLS CA and local HTTPS fixtures for Servarr endpoints.
+The real Prowlarr, qBittorrent, Jellyfin, Podman, Firefox and AmneziaWG
+services are used. Only hardware-specific Jellyfin acceleration, external
+endpoints, certificates and data are substituted. The test CA must never
+be trusted in production.
+
+The scenarios verify proxy settings and credential preservation across
+reconciliation and restart, successful health/definition commands
+with fixture requests received from the tunnel source, direct local
+provider checks, the externally managed package policy, and fail-closed
+IPv4 routing when the tunnel route disappears. ApplicationUpdateCheck
+is intentionally not run: application updates are managed by NixOS.
+The fixture returns no available update for any incidental CheckHealth
+request.
+Stopping the tunnel must prevent indexer definition downloads, while qBittorrent
+and the host's direct route remain available. Restarting restores the
+proxy and Byparr.
+
+This checks the controlled tunnel topology, not the live external VPN
+provider, Cloudflare challenges, or all possible IPv6/DNS paths.
+
 ## Run locally
 
 From the repository root on x86_64 Linux with Nix flakes, Docker and
@@ -52,6 +79,7 @@ access to /dev/kvm:
 
 ```bash
 bash tests/run-byparr-vm.sh
+bash tests/run-byparr-vm.sh media
 ```
 
 Nix must be configured with the `nixos-test` and `kvm` system features.
@@ -63,13 +91,11 @@ archive is staged explicitly.
 
 ## Next scenarios (not implemented yet)
 
-1. Media and VPN: real AmneziaWG with synthetic peers and keys, Prowlarr
-   API, qBittorrent, failure and local routing tests.
-2. Storage and media: temporary virtual disks, ZFS datasets, snapshots,
+1. Storage and media: temporary virtual disks, ZFS datasets, snapshots,
    Samba and Jellyfin access checks.
-3. Immich: real PostgreSQL and Redis, synthetic database and migrations.
-4. DNS, reverse proxy and web applications with local fixtures.
-5. Upgrade and rollback: boot a prior generation with synthetic state,
+2. Immich: real PostgreSQL and Redis, synthetic database and migrations.
+3. DNS, reverse proxy and web applications with local fixtures.
+4. Upgrade and rollback: boot a prior generation with synthetic state,
    switch to the candidate configuration and verify recovery.
 
 Keep scenarios small and independent; reuse production modules rather

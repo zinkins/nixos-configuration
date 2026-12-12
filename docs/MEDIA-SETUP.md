@@ -93,7 +93,38 @@ Open:
 http://prowlarr.home
 ```
 
-### VPN proxy
+### Global proxy and update policy (managed by NixOS)
+
+The module `nix/prowlarr.nix` declares allowed hosts
+`prowlarr.home,localhost,127.0.0.1,nixos` and disables self-installation of
+updates. Prowlarr reports the Nix store as externally managed; use the
+normal NixOS upgrade workflow, not an in-app installation.
+
+The `prowlarr-configure.timer` reconciles the global SOCKS5 settings through
+the authenticated loopback API every five minutes and after boot. It uses
+the existing API key from the local configuration, leaves unrelated
+settings (including the existing username and password hash) intact,
+and does nothing when settings already match. Fresh Forms-auth
+installations must complete account setup before reconciliation can run.
+Do not edit the proxy settings manually unless you intend to change the
+declarative policy. To apply immediately after deployment:
+
+```bash
+sudo systemctl start prowlarr-configure.service
+sudo journalctl -u prowlarr-configure -n 20 --no-pager
+```
+
+The global proxy sends Prowlarr's external HTTP requests through
+`socks5://127.0.0.1:1080`, with local bypass enabled and explicit loopback
+exceptions. The per-indexer VPN and Cloudflare proxies remain intact;
+qBittorrent peer traffic still follows the normal host route. The
+configuration reconciler does not require the VPN to be online, and the
+local UI remains reachable during VPN outages. The VPN source-address
+policy additionally prohibits falling back to the main IPv4 routing table
+if table 51820 loses its tunnel route. This is not a host-wide kill switch
+or a DNS/IPv6 isolation guarantee.
+
+### Per-indexer VPN proxy
 
 In `Settings -> Indexers -> Indexer Proxies`, add SOCKS5:
 

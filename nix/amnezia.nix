@@ -46,6 +46,9 @@ let
     # outside the VPN.
     ${pkgs.iproute2}/bin/ip -4 route flush table ${routeTable} || true
     ${pkgs.iproute2}/bin/ip -4 rule del priority 10000 from "$vpn_ip"/32 table ${routeTable} 2>/dev/null || true
+    # Never fall through to the main table when the tunnel route disappears.
+    ${pkgs.iproute2}/bin/ip -4 rule del priority 10001 from "$vpn_ip"/32 prohibit 2>/dev/null || true
+    ${pkgs.iproute2}/bin/ip -4 rule add priority 10001 from "$vpn_ip"/32 prohibit
     ${pkgs.iproute2}/bin/ip -4 route add default dev awg0 table ${routeTable}
     ${pkgs.iproute2}/bin/ip -4 rule add priority 10000 from "$vpn_ip"/32 table ${routeTable}
   '';
@@ -54,13 +57,13 @@ let
     set +e
 
     vpn_ip="$(${pkgs.iproute2}/bin/ip -4 -o addr show dev awg0 2>/dev/null | ${pkgs.gawk}/bin/awk 'NR == 1 { split($4, a, "/"); print a[1] }')"
-    if [ -n "$vpn_ip" ]; then
-      ${pkgs.iproute2}/bin/ip -4 rule del priority 10000 from "$vpn_ip"/32 table ${routeTable} 2>/dev/null || true
-    fi
-    ${pkgs.iproute2}/bin/ip -4 route flush table ${routeTable} 2>/dev/null || true
-
     if [ -e ${runtimeConfig} ]; then
       ${pkgs.amneziawg-tools}/bin/awg-quick down ${runtimeConfig} || true
+    fi
+    ${pkgs.iproute2}/bin/ip -4 route flush table ${routeTable} 2>/dev/null || true
+    if [ -n "$vpn_ip" ]; then
+      ${pkgs.iproute2}/bin/ip -4 rule del priority 10000 from "$vpn_ip"/32 table ${routeTable} 2>/dev/null || true
+      ${pkgs.iproute2}/bin/ip -4 rule del priority 10001 from "$vpn_ip"/32 prohibit 2>/dev/null || true
     fi
     rm -f ${runtimeConfig}
   '';
