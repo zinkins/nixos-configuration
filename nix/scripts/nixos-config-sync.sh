@@ -8,7 +8,7 @@ attr="$repo#nixosConfigurations.$flake_host.config.system"
 blocked="$state_dir/blocked"
 failed_revision="$state_dir/failed-revision"
 optional_hold="$runtime_dir/hold-optional"
-optional_units=(media-vpn-proxy.service podman-byparr.service homepage-redsocks.service immich-family-archive.service)
+optional_units=(media-vpn-proxy.service podman-byparr.service prowlarr-configure.service homepage-redsocks.service immich-family-archive.service)
 backup_unit=restic-backups-immich-mailru.service
 
 git_cmd() {
