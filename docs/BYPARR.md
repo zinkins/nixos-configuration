@@ -97,11 +97,26 @@ protections are unchanged. The kernel still checks chroot permissions.
 This does allow the syscall through the external filter, so it is a
 narrow compatibility exception rather than identical isolation.
 
-CI also runs an offline screenshot test with Podman on Ubuntu using the
-generated profile. This complements the existing Docker/NSS integration
-test; neither substitutes for checking the production service and VPN
-on NixOS after activation. Check `/openapi.json` for API readiness and
-`/health` for the browser, and inspect kernel logs for new crashes.
+CI runs the production Byparr module inside a NixOS QEMU/KVM VM, using
+the same locked nixpkgs, kernel, Podman package and generated seccomp
+profile. The test starts the real systemd-managed container and exercises
+the browser through a local HTTP origin and SOCKS5 proxy. It checks the
+effective OCI policy, capability masks, no-new-privileges, NSS template
+and rejection of per-request proxy overrides. The origin rejects direct
+connections from the container UID, so the browser request must go
+through the test proxy.
+
+The existing Docker/NSS integration remains a complementary check of
+actual certificate-chain rejection. The VM uses a test-only proxy,
+synthetic content, a locally loaded image and fixed locale/timezone;
+it does not use any live VPN keys, private files or external websites.
+The required Validate check fails if the VM test fails. See
+[TESTING.md](TESTING.md) for running the suite and its limitations.
+
+Neither test substitutes for checking the production VPN and service
+after activation. Check `/openapi.json` for API readiness and `/health`
+for the browser (the latter contacts Google), and inspect kernel logs
+for new crashes.
 
 ## Verify services
 
