@@ -72,7 +72,12 @@ pkgs.testers.runNixOSTest {
     server.wait_for_unit("multi-user.target")
     client.wait_for_unit("multi-user.target")
     status = "curl -fsS --max-time 10 http://127.0.0.1:8083/status"
-    share = "smbclient //server/nas -m SMB3 -U sergey%storage-fixture-only"
+    # Production Samba allows IPv4 LAN clients only. Select the intended
+    # address explicitly rather than depending on DNS address preference.
+    lan_ip = json.loads(server.succeed("ip -j -4 addr show dev eth1"))[0]["addr_info"][0]["local"]
+    assert lan_ip.startswith("192.168."), lan_ip
+    smb_base = "smbclient //server/nas -I " + shlex.quote(lan_ip) + " -s /dev/null -m SMB3"
+    share = smb_base + " -U sergey%storage-fixture-only"
     def smb(commands):
         return share + " -c " + shlex.quote(commands)
 
@@ -109,13 +114,20 @@ pkgs.testers.runNixOSTest {
 
     with subtest("SMB LAN authentication and shared media permissions"):
         client.succeed(smb("ls"))
-        client.fail("smbclient //server/nas -m SMB3 -N -c ls")
-        client.fail("smbclient //server/nas -m SMB3 -U outsider%other-fixture-only -c ls")
-        client.fail("smbclient //server/nas -m SMB3 -U sergey%wrong-fixture -c ls")
+        client.fail(smb_base + " -N -c ls")
+        client.fail(smb_base + " -U outsider%other-fixture-only -c ls")
+        client.fail(smb_base + " -U sergey%wrong-fixture -c ls")
+        # IPv6 is intentionally not in the production hosts allow list.
+        ipv6 = json.loads(server.succeed("ip -j -6 addr show dev eth1 scope global"))[0]["addr_info"][0]["local"]
+        assert ipv6.startswith("2001:db8:"), ipv6
+        client.fail("smbclient //server/nas -I " + shlex.quote(ipv6) + " -s /dev/null -m SMB3 -U sergey%storage-fixture-only -c ls")
+        server.succeed("journalctl -u samba-smbd --no-pager -o cat | grep -F 'Denied connection from 2001:db8:'")
         # A second routed subnet proves hosts allow, independently of passwords.
         server.succeed("ip addr add 198.51.100.11/24 dev eth1")
         client.succeed("ip addr add 198.51.100.10/24 dev eth1")
-        client.fail("smbclient //198.51.100.11/nas -m SMB3 -U sergey%storage-fixture-only -c ls")
+        client.succeed("ip -4 route get 198.51.100.11 | grep -F 'src 198.51.100.10'")
+        client.fail("smbclient //server/nas -I 198.51.100.11 -s /dev/null -m SMB3 -U sergey%storage-fixture-only -c ls")
+        server.succeed("journalctl -u samba-smbd --no-pager -o cat | grep -F 'Denied connection from 198.51.100.10'")
         client.succeed("ip addr del 198.51.100.10/24 dev eth1")
         server.succeed("ip addr del 198.51.100.11/24 dev eth1")
         server.succeed("id -Gn sergey | grep -w media")
