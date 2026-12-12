@@ -26,14 +26,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/v1/time":
             self.send({"dateTimeUtc": datetime.datetime.now(datetime.timezone.utc).isoformat()})
         elif path == "/v1/update/master":
-            # A deliberately newer release makes the manual check exercise
-            # external update policy rather than the no-update branch.
-            self.send({"available": True, "updatePackage": {
-                "version": "999.0.0.0", "branch": "master",
-                "releaseDate": "2026-01-01T00:00:00Z",
-                "fileName": "must-not-install.tar.gz",
-                "url": "https://prowlarr.servarr.com/must-not-install.tar.gz"
-            }})
+            # CheckHealth can call this internally. Do not exercise the
+            # application updater; package updates are managed by NixOS.
+            self.send({"available": False})
         elif path == "/master/12":
             self.send([])
         elif path == "/master/12/package.zip":
