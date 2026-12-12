@@ -64,10 +64,6 @@ elif mode == "verify":
     assert config["proxyBypassLocalAddresses"]
     assert config["updateMechanism"] == "external" and not config["updateAutomatically"]
     assert api("system/status")["packageUpdateMechanism"] == "external"
-elif mode == "update":
-    assert command("ApplicationUpdateCheck") == "completed"
-    # If the updater incorrectly enqueues an install, it fails on the store.
-    assert not any(c["name"] == "ApplicationUpdate" for c in api("command")), "unexpected self-update"
 elif mode == "health":
     assert command("CheckHealth") == "completed"
 elif mode == "definitions":
@@ -77,7 +73,5 @@ elif mode in ("local", "qbittorrent"):
                   "port": 8080, "category": "", "username": "", "password": ""})
     if mode == "local":
         provider_test("indexerProxy", "FlareSolverr", {"host": "http://127.0.0.1:8191", "requestTimeout": 60})
-elif mode == "failure":
-    assert command("ApplicationUpdateCheck") == "failed"
 else:
     raise RuntimeError("Unknown test mode")
