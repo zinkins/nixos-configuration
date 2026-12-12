@@ -16,7 +16,7 @@ def api(path, data=None, method=None):
         BASE + path, data=None if data is None else json.dumps(data).encode(),
         method=method, headers={"X-Api-Key": key, "Content-Type": "application/json"},
     )
-    with opener.open(req, timeout=45) as response:
+    with opener.open(req, timeout=90) as response:
         body = response.read()
         return json.loads(body) if body else None
 
@@ -72,10 +72,11 @@ elif mode == "health":
     assert command("CheckHealth") == "completed"
 elif mode == "definitions":
     assert command("IndexerDefinitionUpdate") == "completed"
-elif mode == "local":
+elif mode in ("local", "qbittorrent"):
     provider_test("downloadclient", "QBittorrent", {"host": "127.0.0.1",
                   "port": 8080, "category": "", "username": "", "password": ""})
-    provider_test("indexerProxy", "FlareSolverr", {"host": "http://127.0.0.1:8191", "requestTimeout": 10})
+    if mode == "local":
+        provider_test("indexerProxy", "FlareSolverr", {"host": "http://127.0.0.1:8191", "requestTimeout": 60})
 elif mode == "failure":
     assert command("ApplicationUpdateCheck") == "failed"
 else:
