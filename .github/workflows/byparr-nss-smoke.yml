@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - nix/byparr.nix
+      - nix/byparr-seccomp.nix
+      - flake.lock
       - nix/byparr-firefox-utils.py
       - nix/certs/emsign-ecc-root-ca-g3.pem
       - .github/workflows/byparr-nss-smoke.yml
