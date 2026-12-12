@@ -28,6 +28,7 @@ pkgs.testers.runNixOSTest {
     # Test-only provisioning: no real cloud credentials, no model downloads,
     # no periodic job races. Keep real service commands and backup policy.
     services.immich.machine-learning.enable = lib.mkForce false;
+    services.immich.environment.IMMICH_MACHINE_LEARNING_ENABLED = "false";
     systemd.services.zfs-import-myraid1.unitConfig.ConditionPathExists =
       "/var/lib/immich-vm-pool-ready";
     systemd.services.immich-server.wantedBy = lib.mkForce [];
