@@ -72,10 +72,7 @@ jobs:
             system-features = nixos-test benchmark big-parallel kvm
 
       - name: Run isolated NixOS VM test
-        run: |
-          bash .github/scripts/nix-retry.sh nix build --impure --no-link --print-build-logs --expr '
-            let production = (builtins.getFlake (toString ./.)).nixosConfigurations.nixos;
-            in import ./tests/media.nix { pkgs = production.pkgs; production = production.config; }'
+        run: bash tests/run-byparr-vm.sh media
 
 
       - name: Verify committed flake lock
