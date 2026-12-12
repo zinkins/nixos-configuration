@@ -107,7 +107,6 @@ pkgs.testers.runNixOSTest {
   testScript = ''
     import json
     import shlex
-    import datetime
 
     start_all()
     server.wait_for_unit("multi-user.target")
