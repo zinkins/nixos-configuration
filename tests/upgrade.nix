@@ -251,7 +251,7 @@ pkgs.testers.runNixOSTest {
           assert query("SELECT count(*) FROM asset") == "1"
           machine.succeed("nix-env -p " + profile + " --set " + closures["old"]["out"])
           deployed("old")
-          machine.succeed("install -d -m 0700 /root/.ssh; ssh-keygen -q -t ed25519 -N '' -f /root/.ssh/upgrade-key")
+          machine.succeed('install -d -m 0700 /root/.ssh; ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/upgrade-key')
           machine.succeed("install -d -m 0700 -o git -g users /var/lib/upgrade-git/.ssh; install -m 0600 -o git -g users /root/.ssh/upgrade-key.pub /var/lib/upgrade-git/.ssh/authorized_keys")
           machine.succeed("ssh-keyscan -t ed25519 127.0.0.1 > /root/.ssh/known_hosts")
           machine.succeed("printf 'Host github.com\\n  HostName 127.0.0.1\\n  HostKeyAlias 127.0.0.1\\n  IdentityFile /root/.ssh/upgrade-key\\n  IdentitiesOnly yes\\n  StrictHostKeyChecking yes\\n  BatchMode yes\\n' > /root/.ssh/config; chmod 0600 /root/.ssh/config")
