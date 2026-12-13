@@ -56,6 +56,10 @@ pkgs.testers.runNixOSTest ({ config, ... }: {
       _module.args.inputs = inputs;
       imports = [ ../nix/auto-update.nix ../nix/immich.nix ];
       system.switch.enable = true;
+      # The test framework forces the suffix "test" (e.g. 26.11test).
+      # Use a dot-delimited test suffix like a real release generation so
+      # the production updater's strict release guard is exercised unchanged.
+      system.nixos.versionSuffix = lib.mkOverride 40 ".test";
       nix.enable = true;
       nix.settings = {
         experimental-features = [ "nix-command" "flakes" ];
@@ -265,6 +269,7 @@ pkgs.testers.runNixOSTest ({ config, ... }: {
           assert query("SELECT count(*) FROM asset") == "1"
           machine.succeed("nix-env -p " + profile + " --set " + closures["old"]["out"])
           deployed("old")
+          assert machine.succeed("nixos-version").strip().startswith(closures["old"]["release"] + ".")
           machine.succeed('install -d -m 0700 /root/.ssh; ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/upgrade-key')
           machine.succeed("install -d -m 0700 -o git -g users /var/lib/upgrade-git/.ssh; install -m 0600 -o git -g users /root/.ssh/upgrade-key.pub /var/lib/upgrade-git/.ssh/authorized_keys")
           machine.succeed("ssh-keyscan -t ed25519 127.0.0.1 > /root/.ssh/known_hosts")
