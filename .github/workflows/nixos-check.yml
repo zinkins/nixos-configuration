@@ -211,9 +211,7 @@ jobs:
 
       - name: Run isolated NixOS VM test
         run: |
-          bash .github/scripts/nix-retry.sh nix build --impure --no-link --print-build-logs --expr '
-            let flake = builtins.getFlake (toString ./.); production = flake.nixosConfigurations.nixos;
-            in import ./tests/upgrade.nix { inherit (flake) inputs; pkgs = production.pkgs; production = production.config; }'
+          bash .github/scripts/nix-retry.sh bash tests/run-upgrade.sh
 
       - name: Verify committed flake lock
         if: always()

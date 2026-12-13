@@ -180,7 +180,11 @@ uses the actual Git, Nix, nixos-rebuild, systemd, PostgreSQL, Redis and Immich
 programs. A disposable local SSH Git origin uses the canonical production
 remote URL (mapped to the guest's own sshd, with runtime-generated keys).
 The fixture flake refers to real NixOS generation derivations prebuilt by
-the host and registered in the guest's Nix store database. The updater
+the host and registered in the guest's Nix store database. The launcher
+exports the exact .drv reference closure with the host's Nix database
+metadata separately from the already-realized runtime output closure;
+this avoids pulling in unbuilt outputs of build-time-only dependencies.
+The updater
 uses real Nix eval/build, dry-activate and switch; no mock commands are
 in its PATH. Tests cover activation and recovery rather than recompiling
 the system inside QEMU.
@@ -245,9 +249,7 @@ nix build --impure --no-link --print-build-logs --expr '
   in import ./tests/web.nix { inherit (flake) inputs; pkgs = production.pkgs; production = production.config; }'
 
 # Real generation switching and recovery with a populated older Immich.
-nix build --impure --no-link --print-build-logs --expr '
-  let flake = builtins.getFlake (toString ./.); production = flake.nixosConfigurations.nixos;
-  in import ./tests/upgrade.nix { inherit (flake) inputs; pkgs = production.pkgs; production = production.config; }'
+bash tests/run-upgrade.sh
 ```
 
 Nix must be configured with the `nixos-test` and `kvm` system features.

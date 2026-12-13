@@ -1,5 +1,5 @@
 # Real Git, Nix, systemd and generation activation, with a populated Immich DB.
-{ pkgs, production, inputs }:
+{ pkgs, production, inputs, registration ? null }:
 let
   # The repository's last 3.3.6 pin, before PR's 3.4.1 upgrade.
   # Test-only fixed input; never changes the production flake.lock.
@@ -15,6 +15,10 @@ let
   }).immich;
   currentImmich = inputs.immich-nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}.immich;
   apiModule = pkgs.writeTextDir "immich_api.py" (builtins.readFile ./immich-api.py);
+  generationDerivations = cfg:
+    [ cfg.system.build.toplevel cfg.system.build.nixos-rebuild ]
+    ++ pkgs.lib.mapAttrsToList (_: spec: spec.configuration.system.build.toplevel)
+         cfg.specialisation;
   optionalUnits = [
     "media-vpn-proxy" "podman-byparr" "prowlarr-configure"
     "homepage-redsocks" "immich-family-archive"
@@ -26,10 +30,13 @@ let
 in
 assert previousImmich.version == "3.3.6";
 assert pkgs.lib.versionAtLeast currentImmich.version "3.4.2";
-pkgs.testers.runNixOSTest {
+pkgs.testers.runNixOSTest ({ config, ... }: {
   imports = [ (import ./common.nix { inherit production; }) ];
   name = "nixos-generation-upgrade-recovery";
   globalTimeout = pkgs.lib.mkForce 1800;
+  passthru.upgradeDerivations = map
+    (drv: builtins.unsafeDiscardStringContext drv.drvPath)
+    (generationDerivations config.nodesCompat.machine);
 
   nodes.machine = { config, lib, pkgs, ... }:
     let
@@ -56,14 +63,10 @@ pkgs.testers.runNixOSTest {
         connect-timeout = 2;
       };
       virtualisation.writableStore = true;
-      # All variants are actual NixOS systems built by the host. Register
-      # their real .drv identities too so nix build in the guest can realize
-      # the prebuilt closures, rather than recompiling Immich inside QEMU.
-      virtualisation.additionalPaths =
-        map (drv: builtins.unsafeDiscardOutputDependency drv.drvPath)
-          ([ config.system.build.toplevel config.system.build.nixos-rebuild ]
-           ++ lib.mapAttrsToList (_: spec: spec.configuration.system.build.toplevel)
-                config.specialisation);
+      # The base system already includes its specialisations. Register only
+      # realized outputs via the VM framework; exportReferencesGraph expands
+      # .drv paths to all build-time outputs, even ones that were never built.
+      virtualisation.additionalPaths = [ config.system.build.nixos-rebuild ];
 
       services.immich.package = lib.mkOverride 90 previousImmich;
       services.immich.machine-learning.enable = lib.mkForce false;
@@ -162,9 +165,14 @@ pkgs.testers.runNixOSTest {
       cfg = nodes.machine;
       ref = drv: {
         out = builtins.unsafeDiscardStringContext drv.outPath;
-        drv = builtins.unsafeDiscardStringContext drv.drvPath;
+        # Include the exact .drv reference closure in the host sandbox, without
+        # demanding that all of its build-time outputs be realized.
+        drv = builtins.unsafeDiscardOutputDependency drv.drvPath;
         release = cfg.system.nixos.release;
       };
+      registrationFile = if registration == null then
+        throw "Run tests/run-upgrade.sh to prepare the derivation registration"
+      else registration;
       manifest = pkgs.writeText "upgrade-closures.json" (builtins.toJSON (
         { old = ref cfg.system.build.toplevel; rebuild = ref cfg.system.build.nixos-rebuild; }
         // pkgs.lib.mapAttrs (_: spec: ref spec.configuration.system.build.toplevel) cfg.specialisation
@@ -187,6 +195,12 @@ pkgs.testers.runNixOSTest {
       machine.succeed("mkdir -p /var/lib/upgrade-fixture /var/lib/immich-vm")
       machine.copy_from_host("${manifest}", manifest_file)
       closures = json.loads(machine.succeed("cat " + manifest_file))
+      registration_file = "/var/lib/upgrade-fixture/derivation-registration"
+      machine.copy_from_host("${registrationFile}", registration_file)
+      machine.succeed("test -s " + registration_file + "; nix-store --load-db < " + registration_file)
+      machine.succeed("nix-store --check-validity " + shlex.join(
+          [item["drv"] for item in closures.values()] + [item["out"] for item in closures.values()]
+      ))
       state = "/var/lib/nixos-config-sync/"
       profile = "/nix/var/nix/profiles/system"
       updater = "nixos-config-sync.service"
@@ -342,4 +356,4 @@ pkgs.testers.runNixOSTest {
           assert query("SELECT to_regclass('public.passkey') IS NOT NULL") == "t"
           machine.succeed(api + " check")
     '';
-}
+})
