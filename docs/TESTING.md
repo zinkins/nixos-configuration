@@ -10,8 +10,8 @@ VPN configuration, personal data or production auto-update process.
 ## CI gates
 
 `.github/workflows/nixos-check.yml` runs on PRs to master and pushes to master.
-The Byparr, Media/VPN, Storage, Immich and Web NixOS VM integration jobs run on
-GitHub-hosted Linux runners with KVM. All five results gate the required **Validate**
+The Byparr, Media/VPN, Storage, Immich, Web and Generation Upgrade NixOS VM jobs run on
+GitHub-hosted Linux runners with KVM. All six results gate the required **Validate**
 check: a failed, skipped or cancelled VM job does not count as success.
 The Validate job then runs the existing updater tests, flake check and full
 system build. No branch protection bypass or deployment is introduced.
@@ -21,7 +21,8 @@ The Media/VPN job allows 120 minutes for the patched Prowlarr build and
 20 minutes for the guest test. The Storage job allows 90 minutes in CI
 and 20 minutes in the guest. The Immich job allows 120 minutes in CI
 and 30 minutes in the guest. The Web job allows 120 minutes in CI
-and 20 minutes in the guest.
+and 20 minutes in the guest. The Generation Upgrade job allows 120 minutes in CI
+and 30 minutes in the guest.
 These checks run even for lock-file updates; a broken registry or unavailable KVM
 is a test failure, not a reason to silently skip validation.
 
@@ -172,6 +173,53 @@ Quad9 DNS-over-TLS, 2GIS data, public share application authorization,
 browser rendering of individual widgets and the home router's WAN
 forwarding/firewall are not validated by this scenario.
 
+## Sixth scenario: generation upgrade and controlled recovery
+
+`tests/upgrade.nix` imports the production updater and Immich modules and
+uses the actual Git, Nix, nixos-rebuild, systemd, PostgreSQL, Redis and Immich
+programs. A disposable local SSH Git origin uses the canonical production
+remote URL (mapped to the guest's own sshd, with runtime-generated keys).
+The fixture flake refers to real NixOS generation derivations prebuilt by
+the host and registered in the guest's Nix store database. The updater
+uses real Nix eval/build, dry-activate and switch; no mock commands are
+in its PATH. Tests cover activation and recovery rather than recompiling
+the system inside QEMU.
+
+The base system uses Immich 3.3.6 from the historical production lock
+revision f9a75f41be3a74eab55d3a7679d34ad6cc0da977 (test-only fixed
+Nar hash). The candidate uses the current pinned Immich package
+(initially 3.4.2). PostgreSQL/Redis use the candidate stable Nixpkgs
+packages in all generations. This exercises an actual populated older
+schema upgrade, including the passkey table and asset index migrations.
+
+- Verify initial profile, live closure and Git checkout agreement.
+- Reject release changes before activation and suppress a failed candidate.
+- Defer deployment while a backup is running without interrupting it.
+- Switch to the actual candidate, check successful revision, profile,
+  closure, previous GC root, PostgreSQL extensions, users, shared album
+  and a synthetic original through the real Immich API.
+- Upload another synthetic original after migration.
+- Inject a failed systemd unit and a separate post-activation health
+  failure. Verify the durable recovery latch, preservation of both
+  closures and refusal to deploy even when a new commit is available.
+- Perform **manual**, compatible-version generation rollback, check
+  the migrated database and both originals, reconcile Git explicitly,
+  clear the latch and verify that a repaired candidate can deploy.
+
+The production updater intentionally forbids automatic reverse activation
+after a failed switch or health check; this protects migrated databases.
+The test never switches back to Immich 3.3.6 after migrating its schema,
+restores no old database dump, and does not erase post-upgrade uploads.
+ZFS, snapshots and Restic recovery already have their own integration
+scenarios; this VM uses a disposable persistent bind mount and a running
+backup fixture. Other unrelated network and optional service units are
+represented by test fixtures; the real DNS, web, media and cloud stacks
+remain covered by the preceding scenarios. The real timer's manual service
+trigger is used here to avoid races. Cross-release bootloader maintenance,
+rebooting through a previous kernel, PostgreSQL major-version migrations,
+arbitrary future migration pairs, live data and production hardware are
+not covered. There is no registry of hashes of actual family photos.
+
 ## Run locally
 
 From the repository root on x86_64 Linux with Nix flakes, Docker and
@@ -195,6 +243,11 @@ nix build --impure --no-link --print-build-logs --expr '
 nix build --impure --no-link --print-build-logs --expr '
   let flake = builtins.getFlake (toString ./.); production = flake.nixosConfigurations.nixos;
   in import ./tests/web.nix { inherit (flake) inputs; pkgs = production.pkgs; production = production.config; }'
+
+# Real generation switching and recovery with a populated older Immich.
+nix build --impure --no-link --print-build-logs --expr '
+  let flake = builtins.getFlake (toString ./.); production = flake.nixosConfigurations.nixos;
+  in import ./tests/upgrade.nix { inherit (flake) inputs; pkgs = production.pkgs; production = production.config; }'
 ```
 
 Nix must be configured with the `nixos-test` and `kvm` system features.
@@ -204,11 +257,7 @@ content-addressed in the Nix store and the VM consumes that exact file.
 The test is invoked separately from `nix flake check` because its OCI
 archive is staged explicitly.
 
-## Next scenarios (not implemented yet)
-
-1. Upgrade and rollback: boot a prior generation with synthetic state,
-   switch to the candidate configuration and verify recovery, including
-   a populated Immich database across package upgrades.
+## Scope and future improvements
 
 Keep scenarios small and independent; reuse production modules rather
 than copying the full hardware-specific host configuration. A successful
