@@ -83,6 +83,8 @@ pkgs.testers.runNixOSTest {
         where = "/myraid1";
         type = "none";
         options = "bind";
+        # Avoid local-fs ordering cycle: this test mount is prepared by tmpfiles.
+        unitConfig.DefaultDependencies = false;
         after = [ "systemd-tmpfiles-setup.service" ];
         requires = [ "systemd-tmpfiles-setup.service" ];
         wantedBy = [ "multi-user.target" ];
