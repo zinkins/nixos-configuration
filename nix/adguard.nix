@@ -3,6 +3,10 @@
 let
   localDomain = "home";
   dnsmasqRuntimeConfig = "/run/dnsmasq-home.conf";
+  localDnsFilterId = 10001;
+  localDnsFilter = pkgs.writeText "adguard-local-dns.txt" ''
+    @@||${localDomain}^$important
+  '';
 in
 {
   # DNS diagnostics used by the setup/troubleshooting documentation.
@@ -130,6 +134,7 @@ EOF
       filtering = {
         protection_enabled = true;
         filtering_enabled = true;
+        safe_fs_patterns = [ (toString localDnsFilter) ];
         safebrowsing_enabled = true;
         parental_enabled = true;
         blocked_response_ttl = 10;
@@ -149,6 +154,12 @@ EOF
       # adult content. The TIF Mini variant avoids the very large memory cost
       # of the full HaGeZi threat-intelligence list.
       filters = [
+        {
+          enabled = true;
+          id = localDnsFilterId;
+          name = "Private DNS zone";
+          url = toString localDnsFilter;
+        }
         {
           enabled = true;
           name = "HaGeZi Multi PRO";
@@ -183,6 +194,11 @@ EOF
   systemd.services.adguardhome = {
     wants = [ "dnsmasq.service" ];
     after = [ "dnsmasq.service" ];
+
+    # Load the private-zone rule on the first start, even if online lists are unavailable.
+    preStart = lib.mkBefore ''
+      install -Dm0644 ${localDnsFilter} "$STATE_DIRECTORY/data/filters/${toString localDnsFilterId}.txt"
+    '';
   };
 
   # AdGuard Home is the only DNS endpoint exposed to LAN clients.
