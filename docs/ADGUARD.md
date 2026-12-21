@@ -27,6 +27,7 @@ The NixOS configuration enables:
 - seven days of query-log retention and 30 days of statistics.
 
 The `.home` zone never goes to a public resolver. AdGuard Home forwards it to the local dnsmasq instance on `127.0.0.1:5353`.
+An exception for this private zone skips Safe Browsing and Parental Control lookups, so local DNS continues to work when the AdGuard cloud service is unavailable. The exception is loaded from a local filter file at startup. Public names continue through the usual filtering checks.
 
 ## Authentication
 
