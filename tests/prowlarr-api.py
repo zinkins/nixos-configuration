@@ -63,7 +63,9 @@ elif mode == "verify":
     assert config["proxyHostname"] == "127.0.0.1" and config["proxyPort"] == 1080
     assert config["proxyBypassLocalAddresses"]
     assert config["updateMechanism"] == "external" and not config["updateAutomatically"]
-    assert api("system/status")["packageUpdateMechanism"] == "external"
+    status = api("system/status")
+    assert status["packageUpdateMechanism"] == "external"
+    assert status["packageUpdateMechanismMessage"] == "Managed by NixOS"
 elif mode == "health":
     assert command("CheckHealth") == "completed"
 elif mode == "definitions":

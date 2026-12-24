@@ -10,21 +10,19 @@ in {
   services.prowlarr = {
     enable = true;
     openFirewall = false;
-    # Upstream only recognizes package_info in a bin/ layout. Nixpkgs uses
-    # lib/prowlarr instead, so report the immutable store as externally managed.
-    # This also prevents a manually triggered update check from installing.
-    package = pkgs.prowlarr.overrideAttrs (old: {
-      postPatch = (old.postPatch or "") + ''
-        substituteInPlace src/NzbDrone.Core/Configuration/DeploymentInfoProvider.cs \
-          --replace-fail 'DefaultUpdateMechanism = PackageUpdateMechanism;' \
-          'if (bin.StartsWith("/nix/store/", StringComparison.Ordinal))
-            {
-                PackageUpdateMechanism = UpdateMechanism.External;
-                PackageUpdateMechanismMessage = "Managed by NixOS";
-            }
-            DefaultUpdateMechanism = PackageUpdateMechanism;'
-      '';
-    });
+    # Upstream reads ../package_info only when the assembly directory is
+    # named bin. Reuse the stock build and its .NET/SQLite launcher.
+    package = pkgs.runCommand "prowlarr-managed-${pkgs.prowlarr.version}" {
+      inherit (pkgs.prowlarr) version meta;
+    } ''
+      mkdir -p "$out/bin" "$out/lib"
+      cp -a ${pkgs.prowlarr}/lib/prowlarr "$out/lib/bin"
+      substitute ${pkgs.prowlarr}/bin/Prowlarr "$out/bin/Prowlarr" \
+        --replace-fail "${pkgs.prowlarr}/lib/prowlarr/Prowlarr" "$out/lib/bin/Prowlarr"
+      chmod +x "$out/bin/Prowlarr"
+      test -x "$out/lib/bin/Prowlarr"
+      printf '%s\n' 'UpdateMethod=External' 'UpdateMethodMessage=Managed by NixOS' > "$out/lib/package_info"
+    '';
     settings = {
       server.bindaddress = "*";
       server.allowedHosts = "prowlarr.home,localhost,127.0.0.1,nixos";

@@ -60,8 +60,20 @@ pkgs.testers.runNixOSTest {
     virtualisation.podman = {
       inherit (production.virtualisation.podman) package extraPackages extraRuntimes;
     };
+    systemd.services.byparr-image = {
+      description = "Load the offline Byparr image once";
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${config.virtualisation.podman.package}/bin/podman load -i ${imageFile}";
+      };
+    };
+    systemd.services.podman-byparr = {
+      requires = [ "byparr-image.service" ];
+      after = [ "byparr-image.service" ];
+    };
     virtualisation.oci-containers.containers.byparr = {
-      inherit imageFile;
+      # The archive is loaded once per VM, including across VPN restarts.
       pull = "never";
       autoStart = lib.mkForce false;
       environment = {
@@ -77,7 +89,8 @@ pkgs.testers.runNixOSTest {
     };
   };
 
-  nodes.exitnode = { pkgs, ... }: {
+  nodes.exitnode = { lib, pkgs, ... }: {
+    virtualisation.memorySize = lib.mkForce 1024;
     boot.kernelModules = [ "tun" ];
     networking.firewall.allowedUDPPorts = [ 51820 ];
     networking.firewall.allowedTCPPorts = [ 443 ];
@@ -96,6 +109,7 @@ pkgs.testers.runNixOSTest {
 
     start_all()
     machine.wait_for_unit("multi-user.target")
+    machine.succeed("systemctl start --no-block byparr-image.service")
     exitnode.wait_for_unit("multi-user.target")
     api = "${pkgs.python3}/bin/python3 ${./prowlarr-api.py}"
     fixture = "https://prowlarr.servarr.com/v1/ping"
@@ -121,10 +135,6 @@ pkgs.testers.runNixOSTest {
         exitnode.succeed("journalctl -u servarr-fixture --no-pager -o cat | grep '10.250.0.2.*GET /v1/ping'")
 
     with subtest("Run real media services and preserve existing host configuration"):
-        machine.succeed("systemctl start podman-byparr.service", timeout=180)
-        machine.wait_until_succeeds("curl -fsS --max-time 5 http://127.0.0.1:8191/openapi.json >/dev/null", timeout=300)
-        actual = machine.succeed("podman inspect byparr --format '{{.Image}}'").strip()
-        assert actual.removeprefix("sha256:") == "${expectedImageId}".removeprefix("sha256:"), actual
         machine.wait_for_unit("qbittorrent.service")
         machine.wait_for_unit("jellyfin.service")
         machine.wait_until_succeeds("curl -fsS http://127.0.0.1:8080/api/v2/app/version")
@@ -140,6 +150,10 @@ pkgs.testers.runNixOSTest {
         machine.succeed("systemctl restart prowlarr.service")
         machine.wait_until_succeeds("curl -fsS http://127.0.0.1:9696/ping", timeout=180)
         machine.succeed(api + " verify")
+        machine.succeed("systemctl start podman-byparr.service", timeout=180)
+        machine.wait_until_succeeds("curl -fsS --max-time 5 http://127.0.0.1:8191/openapi.json >/dev/null", timeout=300)
+        actual = machine.succeed("podman inspect byparr --format '{{.Image}}'").strip()
+        assert actual.removeprefix("sha256:") == "${expectedImageId}".removeprefix("sha256:"), actual
 
     with subtest("Actual Servarr system requests via VPN"):
         # A real direct route exists. Verify actual HTTPS fixture source IP,

@@ -171,8 +171,13 @@ pkgs.testers.runNixOSTest {
         assert code("http://adguard.home/") in ("200", "302", "303")
         assert code("http://adguard.home/control/status") in ("401", "403", "302", "303")
         assert code("http://adguard.home/control/status", "-u vm-user:vm-only-adguard-password") == "200"
-        for port in (3000, 8080, 8082, 8083, 8084, 8085, 8096, 9696, 2283, 3125):
-            client.fail("curl --noproxy '*' -sS --connect-timeout 1 --max-time 2 http://192.168.1.2:" + str(port))
+        # Probe each private port concurrently, keeping every result.
+        ports = (3000, 8080, 8082, 8083, 8084, 8085, 8096, 9696, 2283, 3125)
+        probe = "curl --noproxy '*' -sS --connect-timeout 1 --max-time 2 -o /dev/null http://192.168.1.2:$1"
+        client.succeed("printf '%s\\n' " + " ".join(map(str, ports)) +
+                       " | xargs -P 10 -n 1 sh -c " +
+                       shlex.quote(probe + '; rc=$?; case $rc in 7|28) exit 0;; *) echo unexpected port $1 result $rc; exit 1;; esac') +
+                       " probe")
 
     with subtest("Homepage and real family applications"):
         client.wait_until_succeeds("curl --noproxy '*' -fsS http://family.home/ | grep -F family.home")

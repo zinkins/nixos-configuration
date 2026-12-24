@@ -106,7 +106,6 @@ def setup():
     # A private original is not accessible to another normal account.
     denied(f"assets/{asset}/original", editor)
     denied(f"assets/{asset}/original")
-    wait_for(lambda: thumbnail(owner, asset), "thumbnail was not generated", 180)
     verify_original(owner, asset, sha(file.read_bytes()))
     # Duplicate uploads must return the original asset ID.
     assert upload(owner, file) == asset
@@ -116,6 +115,8 @@ def setup():
     library = request("libraries", "POST", admin, {"ownerId": accounts[OWNER], "name": "VM archive",
                       "importPaths": ["/mnt/immich-family-archive"]})["id"]
     request(f"libraries/{library}/scan", "POST", admin)
+    # Let thumbnail generation overlap the album and library API work.
+    wait_for(lambda: thumbnail(owner, asset), "thumbnail was not generated", 180)
     wait_for(lambda: request(f"libraries/{library}/statistics", token=admin)["total"] == 1,
              "external library not indexed", 180)
     STATE.write_text(json.dumps({"accounts": accounts, "asset": asset, "album": album, "library": library,

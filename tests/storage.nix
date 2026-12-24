@@ -110,7 +110,6 @@ pkgs.testers.runNixOSTest {
         server.succeed("systemctl start qbittorrent.service jellyfin.service samba-smbd.service")
         server.wait_for_open_port(445)
         server.wait_until_succeeds("curl -fsS http://127.0.0.1:8080/api/v2/app/preferences | jq -e '.save_path | startswith(\"/myraid1/nas/films\")'")
-        server.wait_until_succeeds("curl -fsS http://127.0.0.1:8096/System/Info/Public")
 
     with subtest("SMB LAN authentication and shared media permissions"):
         client.succeed(smb("ls"))
@@ -130,6 +129,8 @@ pkgs.testers.runNixOSTest {
         server.succeed("journalctl -u samba-smbd --no-pager -o cat | grep -F 'Denied connection from 198.51.100.10'")
         client.succeed("ip addr del 198.51.100.10/24 dev eth1")
         server.succeed("ip addr del 198.51.100.11/24 dev eth1")
+        # Jellyfin can initialize while the SMB access rules are exercised.
+        server.wait_until_succeeds("curl -fsS http://127.0.0.1:8096/System/Info/Public")
         server.succeed("id -Gn sergey | grep -w media")
         server.succeed("systemctl show qbittorrent -p UMask --value | grep -Fx 0002")
         server.succeed("runuser -u qbittorrent -- sh -c 'umask 0002; printf torrent-data > /myraid1/nas/films/from-qbit.txt'")
