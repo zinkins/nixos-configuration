@@ -157,7 +157,11 @@ pkgs.testers.runNixOSTest ({ config, ... }: {
             };
           };
         };
-        repaired.configuration = generation "repaired";
+        # Only the updater starting from repaired sees the permanently
+        # unhealthy fixture. Exercise all twelve retries with shorter pauses.
+        repaired.configuration = (generation "repaired") // {
+          systemd.services.nixos-config-sync.environment.NIXOS_SYNC_HEALTH_DELAY = "1";
+        };
         unhealthy.configuration = lib.recursiveUpdate (generation "unhealthy") {
           systemd.services.ai-vpn-namespace.serviceConfig.RemainAfterExit = lib.mkForce false;
         };
@@ -194,7 +198,6 @@ pkgs.testers.runNixOSTest ({ config, ... }: {
       machine.wait_for_unit("myraid1.mount")
       ping = "curl -fsS --max-time 10 http://127.0.0.1:2283/api/server/ping | jq -e '.res == \"pong\"'"
       version = "curl -fsS http://127.0.0.1:2283/api/server/version"
-      machine.wait_until_succeeds(ping, timeout=300)
       manifest_file = "/var/lib/upgrade-fixture/closures.json"
       machine.succeed("mkdir -p /var/lib/upgrade-fixture /var/lib/immich-vm")
       machine.copy_from_host("${manifest}", manifest_file)
@@ -205,6 +208,7 @@ pkgs.testers.runNixOSTest ({ config, ... }: {
       machine.succeed("nix-store --check-validity " + shlex.join(
           [item["drv"] for item in closures.values()] + [item["out"] for item in closures.values()]
       ))
+      machine.wait_until_succeeds(ping, timeout=300)
       state = "/var/lib/nixos-config-sync/"
       profile = "/nix/var/nix/profiles/system"
       updater = "nixos-config-sync.service"

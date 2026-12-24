@@ -20,7 +20,7 @@ let
     previous_root=/nix/var/nix/gcroots/nixos-config-sync-previous
     build_retry_delay=15
     health_attempts=12
-    health_delay=5
+    health_delay=''${NIXOS_SYNC_HEALTH_DELAY:-5}
     ${builtins.readFile ./scripts/nixos-config-sync.sh}
   '';
 

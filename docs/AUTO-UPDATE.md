@@ -127,7 +127,7 @@ Actions workflow) runs daily at **03:23 UTC**, or manually via
    builds the full system, dry-activates and switches it (approximately every 15
    minutes). Preflight failures restore only Git; activation/health failures leave a persistent deployment block.
 
-When a PR changes `nix/codex-package.nix`, the required **Validate** job also
+When a PR changes `nix/codex-package.nix`, the system build required by **Validate** also
 updates `codex-nixpkgs` in its temporary CI checkout and builds the complete
 system with that candidate. This detects package-recipe regressions even when
 the PR still pins an older Codex version; the CI check does not commit the lock

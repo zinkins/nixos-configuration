@@ -190,7 +190,7 @@ pkgs.testers.runNixOSTest {
         server.succeed("systemctl stop immich-server.service")
         query("CREATE DATABASE immich_vm_restore OWNER immich", "postgres")
         server.succeed("chmod 0755 " + restore + " " + restore + "/var " + restore + "/var/lib " + restore + "/var/lib/immich-mailru-backup; chmod 0644 " + dump)
-        server.succeed("runuser -u postgres -- pg_restore --exit-on-error --dbname=immich_vm_restore " + dump, timeout=240)
+        server.succeed("runuser -u postgres -- pg_restore --jobs=2 --exit-on-error --dbname=immich_vm_restore " + dump, timeout=240)
         assert query("SELECT count(*) FROM asset", "immich_vm_restore") == query("SELECT count(*) FROM asset")
         assert query("SELECT count(*) FROM album", "immich_vm_restore") == query("SELECT count(*) FROM album")
         query("ALTER DATABASE immich RENAME TO immich_vm_before_restore", "postgres")

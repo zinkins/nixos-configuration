@@ -3,8 +3,11 @@
 # Docker is only an image transport; all service execution is inside NixOS.
 set -euo pipefail
 
-export VM_SCENARIO="${1:-byparr}"
-case "$VM_SCENARIO" in byparr|media) ;; *) echo "Unknown scenario" >&2; exit 2 ;; esac
+case "${1:-byparr}" in
+  byparr|media) scenarios=("${1:-byparr}") ;;
+  both) scenarios=(byparr media) ;;
+  *) echo "Unknown scenario" >&2; exit 2 ;;
+esac
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -21,14 +24,18 @@ export BYPARR_IMAGE_FILE
 BYPARR_IMAGE_FILE=$(nix-store --add-fixed sha256 "$tmp/byparr-image.tar")
 rm -f "$tmp/byparr-image.tar"
 
-nix build --impure --no-link --print-build-logs --expr '
+nix build --keep-going --impure --no-link --print-build-logs --expr '
   let
     flake = builtins.getFlake (toString ./.);
     production = flake.nixosConfigurations.nixos;
-  in import (./tests + ("/" + builtins.getEnv "VM_SCENARIO" + ".nix")) {
-    pkgs = production.pkgs;
-    production = production.config;
-    imageFile = builtins.storePath (builtins.getEnv "BYPARR_IMAGE_FILE");
-    expectedImageId = builtins.getEnv "BYPARR_IMAGE_ID";
+    scenario = path: import path {
+      pkgs = production.pkgs;
+      production = production.config;
+      imageFile = builtins.storePath (builtins.getEnv "BYPARR_IMAGE_FILE");
+      expectedImageId = builtins.getEnv "BYPARR_IMAGE_ID";
+    };
+  in {
+    byparr = scenario ./tests/byparr.nix;
+    media = scenario ./tests/media.nix;
   }
-'
+' "${scenarios[@]}"

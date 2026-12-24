@@ -14,40 +14,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  byparr-vm:
-    name: Byparr NixOS VM integration
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Require KVM
-        run: |
-          set -euo pipefail
-          test -c /dev/kvm
-          sudo chmod a+rw /dev/kvm
-          test -r /dev/kvm && test -w /dev/kvm
-
-      - name: Install Nix
-        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-        with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            system-features = nixos-test benchmark big-parallel kvm
-
-      - name: Run isolated NixOS VM test
-        run: bash tests/run-byparr-vm.sh
-
-      - name: Verify committed flake lock
-        if: always()
-        run: git diff --exit-code -- flake.lock
-
-  media-vm:
-    name: Media and VPN NixOS VM integration
+  vm:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: media
+            name: Byparr and Media/VPN VMs
+          - suite: storage
+            name: ZFS/Samba and DNS/Web VMs
+          - suite: immich
+            name: Immich PostgreSQL Redis and backup VM
+          - suite: upgrade
+            name: Generation upgrade and recovery VM
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -71,171 +51,43 @@ jobs:
             experimental-features = nix-command flakes
             system-features = nixos-test benchmark big-parallel kvm
 
-      - name: Run isolated NixOS VM test
-        run: bash tests/run-byparr-vm.sh media
+      - name: Test Byparr and Media/VPN with one image export
+        if: matrix.suite == 'media'
+        run: bash tests/run-byparr-vm.sh both
 
-
-      - name: Verify committed flake lock
-        if: always()
-        run: git diff --exit-code -- flake.lock
-
-  storage-vm:
-    name: ZFS and Samba NixOS VM integration
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Require KVM
+      - name: Test storage and web with shared Nix inputs
+        if: matrix.suite == 'storage'
         run: |
-          set -euo pipefail
-          test -c /dev/kvm
-          sudo chmod a+rw /dev/kvm
-          test -r /dev/kvm && test -w /dev/kvm
+          bash .github/scripts/nix-retry.sh nix build --keep-going --impure --no-link --print-build-logs --expr '
+            let
+              flake = builtins.getFlake (toString ./.);
+              production = flake.nixosConfigurations.nixos;
+              args = { pkgs = production.pkgs; production = production.config; };
+            in {
+              storage = import ./tests/storage.nix args;
+              web = import ./tests/web.nix (args // { inherit (flake) inputs; });
+            }' storage web
 
-      - name: Install Nix
-        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-        with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            system-features = nixos-test benchmark big-parallel kvm
-
-      - name: Run isolated NixOS VM test
-        run: |
-          bash .github/scripts/nix-retry.sh nix build --impure --no-link --print-build-logs --expr '
-            let production = (builtins.getFlake (toString ./.)).nixosConfigurations.nixos;
-            in import ./tests/storage.nix { pkgs = production.pkgs; production = production.config; }'
-
-      - name: Verify committed flake lock
-        if: always()
-        run: git diff --exit-code -- flake.lock
-
-  immich-vm:
-    name: Immich PostgreSQL Redis and backup NixOS VM integration
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Require KVM
-        run: |
-          set -euo pipefail
-          test -c /dev/kvm
-          sudo chmod a+rw /dev/kvm
-          test -r /dev/kvm && test -w /dev/kvm
-
-      - name: Install Nix
-        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-        with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            system-features = nixos-test benchmark big-parallel kvm
-
-      - name: Run isolated NixOS VM test
+      - name: Test Immich and backups
+        if: matrix.suite == 'immich'
         run: |
           bash .github/scripts/nix-retry.sh nix build --impure --no-link --print-build-logs --expr '
             let flake = builtins.getFlake (toString ./.); production = flake.nixosConfigurations.nixos;
             in import ./tests/immich.nix { inherit (flake) inputs; pkgs = production.pkgs; production = production.config; }'
 
-      - name: Verify committed flake lock
-        if: always()
-        run: git diff --exit-code -- flake.lock
-
-  web-vm:
-    name: DNS Caddy and Homepage NixOS VM integration
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Require KVM
-        run: |
-          set -euo pipefail
-          test -c /dev/kvm
-          sudo chmod a+rw /dev/kvm
-          test -r /dev/kvm && test -w /dev/kvm
-
-      - name: Install Nix
-        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-        with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            system-features = nixos-test benchmark big-parallel kvm
-
-      - name: Run isolated NixOS VM test
-        run: |
-          bash .github/scripts/nix-retry.sh nix build --impure --no-link --print-build-logs --expr '
-            let flake = builtins.getFlake (toString ./.); production = flake.nixosConfigurations.nixos;
-            in import ./tests/web.nix { inherit (flake) inputs; pkgs = production.pkgs; production = production.config; }'
+      - name: Test upgrade and recovery
+        if: matrix.suite == 'upgrade'
+        run: bash .github/scripts/nix-retry.sh bash tests/run-upgrade.sh
 
       - name: Verify committed flake lock
         if: always()
         run: git diff --exit-code -- flake.lock
 
-  upgrade-vm:
-    name: Generation upgrade and recovery NixOS VM integration
+  system:
+    name: Build and check NixOS
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Require KVM
-        run: |
-          set -euo pipefail
-          test -c /dev/kvm
-          sudo chmod a+rw /dev/kvm
-          test -r /dev/kvm && test -w /dev/kvm
-
-      - name: Install Nix
-        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-        with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            system-features = nixos-test benchmark big-parallel kvm
-
-      - name: Run isolated NixOS VM test
-        run: |
-          bash .github/scripts/nix-retry.sh bash tests/run-upgrade.sh
-
-      - name: Verify committed flake lock
-        if: always()
-        run: git diff --exit-code -- flake.lock
-
-  validate:
-    name: Validate
-    needs: [byparr-vm, media-vm, storage-vm, immich-vm, web-vm, upgrade-vm]
-    if: always()
-    runs-on: ubuntu-24.04
-    # Fresh Codex Rust builds can exceed the previous 45-minute job limit.
-    timeout-minutes: 120
-
-    steps:
-      - name: Require VM integration success
-        env:
-          BYPARR_RESULT: ${{ needs.byparr-vm.result }}
-          MEDIA_RESULT: ${{ needs.media-vm.result }}
-          STORAGE_RESULT: ${{ needs.storage-vm.result }}
-          IMMICH_RESULT: ${{ needs.immich-vm.result }}
-          WEB_RESULT: ${{ needs.web-vm.result }}
-          UPGRADE_RESULT: ${{ needs.upgrade-vm.result }}
-        run: test "$BYPARR_RESULT" = success && test "$MEDIA_RESULT" = success && test "$STORAGE_RESULT" = success && test "$IMMICH_RESULT" = success && test "$WEB_RESULT" = success && test "$UPGRADE_RESULT" = success
-
       - name: Checkout repository
         id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -282,3 +134,16 @@ jobs:
           nix flake update codex-nixpkgs
           bash .github/scripts/nix-retry.sh nix flake check --show-trace
           bash .github/scripts/nix-retry.sh nix build .#nixosConfigurations.nixos.config.system.build.toplevel --no-link --print-build-logs
+
+  validate:
+    name: Validate
+    needs: [vm, system]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all VM suites and the system build
+        env:
+          VM_RESULT: ${{ needs.vm.result }}
+          SYSTEM_RESULT: ${{ needs.system.result }}
+        run: test "$VM_RESULT" = success && test "$SYSTEM_RESULT" = success

@@ -10,21 +10,24 @@ VPN configuration, personal data or production auto-update process.
 ## CI gates
 
 `.github/workflows/nixos-check.yml` runs on PRs to master and pushes to master.
-The Byparr, Media/VPN, Storage, Immich, Web and Generation Upgrade NixOS VM jobs run on
-GitHub-hosted Linux runners with KVM. All six results gate the required **Validate**
-check: a failed, skipped or cancelled VM job does not count as success.
-The Validate job then runs the existing updater tests, flake check and full
-system build. No branch protection bypass or deployment is introduced.
+Six isolated KVM scenarios run in four jobs alongside the full NixOS build,
+updater tests and flake checks. Byparr and Media/VPN use the same Docker
+export and verify the image ID in each guest. The media guest imports it
+once and reuses it on restart. Storage and Web share a runner as well.
+Each pair requests both test derivations in one Nix build with `--keep-going`.
+The guests, networks and disks remain separate. Run both image scenarios
+locally with `bash tests/run-byparr-vm.sh both`.
 
-The Byparr job has a 60-minute CI timeout and a 15-minute guest test timeout.
-The Media/VPN job allows 120 minutes for the patched Prowlarr build and
-20 minutes for the guest test. The Storage job allows 90 minutes in CI
-and 20 minutes in the guest. The Immich job allows 120 minutes in CI
-and 30 minutes in the guest. The Web job allows 120 minutes in CI
-and 20 minutes in the guest. The Generation Upgrade job allows 120 minutes in CI
-and 30 minutes in the guest.
-These checks run even for lock-file updates; a broken registry or unavailable KVM
-is a test failure, not a reason to silently skip validation.
+Immich and Generation Upgrade each have their own runner. In the repaired
+test generation only, the updater pauses one second between health probes
+for the deliberately unhealthy switch. It still makes twelve attempts.
+Production keeps the five-second interval.
+
+The required **Validate** job requires successful results from the VM
+matrix and the system job, even on lock-only changes. Fail-fast is off.
+Every build job has a 120-minute timeout. Guest limits are 15 minutes
+for Byparr, 20 for Media/VPN, Storage and Web, and 30 for Immich and
+Generation Upgrade. Missing KVM or a registry failure fails validation.
 
 ## First scenario: Byparr
 

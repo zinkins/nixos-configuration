@@ -98,7 +98,11 @@ http://prowlarr.home
 The module `nix/prowlarr.nix` declares allowed hosts
 `prowlarr.home,localhost,127.0.0.1,nixos` and disables self-installation of
 updates. Prowlarr reports the Nix store as externally managed; use the
-normal NixOS upgrade workflow, not an in-app installation.
+normal NixOS upgrade workflow. The module repackages the unmodified
+nixpkgs application under `lib/bin` with the upstream `package_info` file
+in `lib`. The launcher keeps the nixpkgs .NET and SQLite environment.
+The media VM checks both the configured and package update mechanisms
+before and after restart.
 
 The `prowlarr-configure.timer` reconciles the global SOCKS5 settings through
 the authenticated loopback API every five minutes and after boot. It uses
