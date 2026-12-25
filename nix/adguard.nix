@@ -9,6 +9,8 @@ let
   '';
 in
 {
+  imports = [ ./adguard-cloud.nix ];
+
   # DNS diagnostics used by the setup/troubleshooting documentation.
   environment.systemPackages = [ pkgs.dnsutils ];
 

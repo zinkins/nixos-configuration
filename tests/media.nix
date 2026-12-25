@@ -37,7 +37,7 @@ pkgs.testers.runNixOSTest {
   globalTimeout = pkgs.lib.mkForce 1200;
 
   nodes.machine = { config, lib, pkgs, ... }: {
-    imports = [ ../nix/media.nix ../nix/amnezia.nix ../nix/byparr.nix ];
+    imports = [ ../nix/adguard-cloud.nix ../nix/media.nix ../nix/amnezia.nix ../nix/byparr.nix ];
     # No physical Intel GPU. The same Jellyfin service runs in software mode.
     hardware.graphics.enable = lib.mkForce false;
     hardware.graphics.extraPackages = lib.mkForce [];
@@ -114,6 +114,10 @@ pkgs.testers.runNixOSTest {
     api = "${pkgs.python3}/bin/python3 ${./prowlarr-api.py}"
     fixture = "https://prowlarr.servarr.com/v1/ping"
 
+    cloud_route = "ip -4 route get 94.140.14.15 ipproto tcp dport 443"
+    machine.wait_for_unit("adguard-cloud-routing.service")
+    machine.fail(cloud_route)
+
     with subtest("Build synthetic AmneziaWG tunnel and preserve normal path"):
         exit_ip = machine.succeed("getent ahostsv4 exitnode | head -n1 | cut -d' ' -f1").strip()
         assert exit_ip
@@ -130,6 +134,8 @@ pkgs.testers.runNixOSTest {
         machine.succeed("systemctl start amneziawg.service media-vpn-proxy.service")
         machine.wait_for_open_port(1080)
         machine.wait_until_succeeds("curl -fsS --max-time 5 --socks5-hostname 127.0.0.1:1080 " + fixture + " | grep Pong")
+        assert "awg0" in machine.succeed(cloud_route)
+        assert "awg0" not in machine.succeed("ip -4 route get 94.140.14.15 ipproto tcp dport 80")
         assert "awg0" in machine.succeed("ip -4 route get 192.0.2.10 from 10.250.0.2")
         assert original_route.split(" uid ")[0] == machine.succeed("ip -4 route get 192.0.2.10").split(" uid ")[0]
         exitnode.succeed("journalctl -u servarr-fixture --no-pager -o cat | grep '10.250.0.2.*GET /v1/ping'")
@@ -167,6 +173,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("No fallback if the IPv4 tunnel route disappears"):
         machine.succeed("ip -4 route del default dev awg0 table 51820")
+        machine.fail(cloud_route)
         machine.fail("ip -4 route get 192.0.2.10 from 10.250.0.2")
         machine.fail("curl -fsS --max-time 5 --socks5-hostname 127.0.0.1:1080 " + fixture)
         machine.succeed("curl -fsS --max-time 5 " + fixture + " | grep Pong")
@@ -175,6 +182,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("Stopping VPN prevents definition downloads but local APIs survive"):
         machine.succeed("systemctl stop amneziawg.service")
+        machine.fail(cloud_route)
         machine.wait_until_succeeds("! systemctl is-active --quiet media-vpn-proxy.service")
         machine.fail("curl -fsS --max-time 5 --socks5-hostname 127.0.0.1:1080 " + fixture)
         # The definitions command catches network errors internally. Check

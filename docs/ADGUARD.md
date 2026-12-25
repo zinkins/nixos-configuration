@@ -29,6 +29,33 @@ The NixOS configuration enables:
 The `.home` zone never goes to a public resolver. AdGuard Home forwards it to the local dnsmasq instance on `127.0.0.1:5353`.
 An exception for this private zone skips Safe Browsing and Parental Control lookups, so local DNS continues to work when the AdGuard cloud service is unavailable. The exception is loaded from a local filter file at startup. Public names continue through the usual filtering checks.
 
+## Cloud checks over AmneziaWG
+
+Safe Browsing and Parental Control use their own HTTPS connections to
+`family.adguard-dns.com`. Direct connections can time out and delay public
+DNS long enough for Byparr to give up. Changing the Quad9 upstream does
+not change these checks.
+
+`adguard-cloud-routing.service` installs policy rules before AdGuard Home.
+Local TCP connections to port 443 on the two service IPv4 addresses use
+the AmneziaWG routing table. The rules apply to any host process connecting
+to those addresses. The default route and Quad9 DNS traffic are unchanged.
+If the tunnel route disappears, these connections fail immediately. The
+two IPv6 endpoints are also blocked because the tunnel is IPv4-only.
+Cloud checks cannot provide protection during a tunnel outage. Local
+filters remain enabled and private DNS does not require the tunnel.
+
+When upgrading AdGuard Home, compare the addresses in
+[`adguard-cloud.nix`](../nix/adguard-cloud.nix) with `safeBrowsingResolvers`
+in upstream `internal/home/home.go`. Check the route and public DNS latency
+after deployment. Expect `dev awg0` and a DNS response within five seconds.
+
+```bash
+systemctl is-active adguard-cloud-routing
+ip -4 route get 94.140.14.15 ipproto tcp dport 443
+dig @127.0.0.1 api.ipify.org +time=5 +tries=1 +noall +comments +stats
+```
+
 ## Authentication
 
 The admin UI user is:
