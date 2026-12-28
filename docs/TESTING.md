@@ -29,6 +29,28 @@ Every build job has a 120-minute timeout. Guest limits are 15 minutes
 for Byparr, 20 for Media/VPN, Storage and Web, and 30 for Immich and
 Generation Upgrade. Missing KVM or a registry failure fails validation.
 
+## Telegram alerts for CI failures
+
+After merging `.github/workflows/nixos-telegram.yml` to master, **NixOS
+Telegram alerts** listens for completed **Validate NixOS configuration**
+runs on PRs and master. Keep the workflow name and file path in sync with
+the listener if either changes. Each failed or timed-out attempt sends one
+summary with the commit, PR number when available, failed jobs and run link.
+Successes and cancellations are silent. Delivery runs independently of the
+**Validate** gate and never checks out PR code or downloads artifacts.
+This monitors GitHub Actions only. The server updater runs independently.
+
+1. Start a private chat with the monitoring bot and send `/start`.
+2. In **Settings → Secrets and variables → Actions**, create two repository
+   secrets. Use the bot token from BotFather for `TELEGRAM_BOT_TOKEN` and
+   the numeric destination chat ID for `TELEGRAM_CHAT_ID`. For an existing
+   monitor, reuse its destination. Never commit these values or print them
+   in logs.
+3. In **Actions → NixOS Telegram alerts → Run workflow**, select master.
+   Confirm the test message arrives. This does not run a NixOS build.
+   Check the notification run if delivery fails. A missing secret fails
+   the notification job without changing the original validation result.
+
 ## First scenario: Byparr
 
 - `tests/common.nix`: shared VM defaults, production kernel and stateVersion.
