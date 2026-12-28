@@ -11,11 +11,18 @@ let
   telegramFile = "/etc/nixos-telegram.conf";
   alertService = test: {
     description = "Notify Telegram about local NixOS configuration failures";
-    unitConfig.ConditionPathExists = telegramFile;
+    # The updater stops the media proxy before switch. Use the existing
+    # VPN-only network namespace for both automatic and test deliveries.
+    after = [ "ai-vpn-namespace.service" "amneziawg.service" "firewall.service" ];
+    unitConfig.ConditionPathExists = [ telegramFile "/run/netns/ai-vpn" ];
     path = [ pkgs.systemd ];
     serviceConfig = {
       Type = "oneshot";
       ExecStart = "${pkgs.python3}/bin/python3 ${./scripts/nixos-config-alert.py}${if test then " --test" else ""}";
+      NetworkNamespacePath = "/run/netns/ai-vpn";
+      # Unlike ip netns exec, systemd does not substitute the namespace DNS file.
+      BindReadOnlyPaths = [ "/etc/netns/ai-vpn/resolv.conf:/etc/resolv.conf" ];
+      InaccessiblePaths = [ "-/run/nscd" ];
       LoadCredential = "telegram:${telegramFile}";
       StateDirectory = "nixos-config-alert";
       StateDirectoryMode = "0700";

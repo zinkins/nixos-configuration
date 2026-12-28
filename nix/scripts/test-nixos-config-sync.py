@@ -230,7 +230,16 @@ class UpdateTests(unittest.TestCase):
         self.state("blocked").write_text("phase=manual-release-maintenance")
         self.assertFalse(alert.incident(state, "inactive"))
 
-    def test_telegram_delivery_requires_api_confirmation(self):
+    def test_alert_refuses_host_network_before_dns(self):
+        with patch.object(alert.os.path, "samefile", return_value=False) as same, \
+                patch.object(alert.http.client, "HTTPSConnection") as https:
+            with self.assertRaises(RuntimeError):
+                alert.send("test")
+            same.assert_called_once_with("/proc/self/ns/net", "/run/netns/ai-vpn")
+            https.assert_not_called()
+
+    @patch("os.path.samefile", return_value=True)
+    def test_telegram_delivery_requires_api_confirmation(self, _samefile):
         (self.p / "telegram").write_text("123:dummy\n-123\n")
         with patch.dict(os.environ, CREDENTIALS_DIRECTORY=str(self.p)), \
                 patch.object(alert.http.client, "HTTPSConnection") as https:

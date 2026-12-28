@@ -50,6 +50,9 @@ def incident(state, status):
 
 
 def send(message):
+    # Refuse even a manual invocation outside the VPN namespace, before DNS.
+    if not os.path.samefile("/proc/self/ns/net", "/run/netns/ai-vpn"):
+        raise RuntimeError("VPN namespace required")
     credentials = Path(os.environ["CREDENTIALS_DIRECTORY"]) / "telegram"
     token, chat = credentials.read_text().strip().splitlines()
     if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token) or not re.fullmatch(r"-?[0-9]+", chat):

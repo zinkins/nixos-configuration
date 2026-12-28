@@ -93,10 +93,15 @@ systemctl list-timers nixos-config-alert.timer
 sudo journalctl -u nixos-config-alert-test -u nixos-config-alert -n 20 --no-pager
 ```
 
-Confirm receipt in Telegram. The host needs DNS and outbound HTTPS to
-`api.telegram.org`. After correcting a failed test, rerun it to clear the
-failed unit. A powered-off server or a permanent loss of connectivity
-requires an external monitor.
+Confirm receipt in Telegram. Both services use the [VPN namespace](AI-VPN.md)
+and its DNS configuration for HTTPS to `api.telegram.org`. They do not use
+the media proxy, which can be stopped during activation. If the namespace
+is missing, systemd skips the job. A successful start command alone does
+not prove delivery. Check `systemctl status ai-vpn-namespace amneziawg`
+and the alert journal if no message arrives. There is no direct fallback.
+The timer retries persistent incidents when the VPN recovers. After correcting
+a failed test, rerun it to clear the failed unit. A powered-off server or
+a permanent VPN outage requires an external monitor.
 
 ### Recover from a blocked deployment
 
