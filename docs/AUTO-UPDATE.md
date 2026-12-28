@@ -60,6 +60,44 @@ These are not application data backups.
 The root service uses the declarative Git safe.directory setting for
 `/etc/nixos`. The journal contains the stage and reason for each failure.
 
+### Telegram alerts on the server
+
+The local updater triggers `nixos-config-alert.service` on failure. Its
+independent timer also checks one minute after boot and every five minutes.
+It retries while a failure persists, including when a recovery latch prevents
+the updater from starting. A successful send is remembered across reboots
+until the incident changes or a healthy check clears it. This monitors current
+state, not a queue of historical events. Manual release holds are silent.
+Messages include only predefined reasons, a validated short revision when
+available and a journal command. No repository secrets or GitHub Actions
+configuration are involved.
+
+Start the bot in the destination chat. On the host, create the credential
+file outside the repository. For initial setup only:
+
+```bash
+sudo touch /etc/nixos-telegram.conf
+sudo chown root:root /etc/nixos-telegram.conf
+sudo chmod 600 /etc/nixos-telegram.conf
+sudoedit /etc/nixos-telegram.conf
+```
+
+Enter exactly two lines, the bot token and then the numeric chat ID, without
+quotes or variable names. The file is read via systemd LoadCredential at
+each start. Removing it disables delivery. After the new generation is active,
+test without running a deployment:
+
+```bash
+sudo systemctl start nixos-config-alert-test.service
+systemctl list-timers nixos-config-alert.timer
+sudo journalctl -u nixos-config-alert-test -u nixos-config-alert -n 20 --no-pager
+```
+
+Confirm receipt in Telegram. The host needs DNS and outbound HTTPS to
+`api.telegram.org`. After correcting a failed test, rerun it to clear the
+failed unit. A powered-off server or a permanent loss of connectivity
+requires an external monitor.
+
 ### Recover from a blocked deployment
 
 Stop the timer and inspect the state before taking further action:

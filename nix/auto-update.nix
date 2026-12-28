@@ -8,6 +8,25 @@ let
   runtimeDir = "/run/nixos-config-sync";
   nixosRebuild = "${config.system.build.nixos-rebuild}/bin/nixos-rebuild";
 
+  telegramFile = "/etc/nixos-telegram.conf";
+  alertService = test: {
+    description = "Notify Telegram about local NixOS configuration failures";
+    unitConfig.ConditionPathExists = telegramFile;
+    path = [ pkgs.systemd ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${pkgs.python3}/bin/python3 ${./scripts/nixos-config-alert.py}${if test then " --test" else ""}";
+      LoadCredential = "telegram:${telegramFile}";
+      StateDirectory = "nixos-config-alert";
+      StateDirectoryMode = "0700";
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateTmp = true;
+      NoNewPrivileges = true;
+      TimeoutStartSec = "60s";
+    };
+  };
+
   updateScript = pkgs.writeShellScript "nixos-config-sync" ''
     repo=${repoPath}
     branch=${branchName}
@@ -36,6 +55,7 @@ in
 
   systemd.services.nixos-config-sync = {
     description = "Safely pull, validate and activate NixOS configuration from Git";
+    onFailure = [ "nixos-config-alert.service" ];
     wants = [ "network-online.target" ];
     after = [ "network-online.target" ];
 
@@ -70,6 +90,18 @@ in
       RuntimeDirectoryMode = "0700";
       WorkingDirectory = stateDir;
       ExecStart = updateScript;
+    };
+  };
+
+  systemd.services.nixos-config-alert = alertService false;
+  systemd.services.nixos-config-alert-test = alertService true;
+
+  # Recheck persistent failures after boot and when delivery was unavailable.
+  systemd.timers.nixos-config-alert = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "1min";
+      OnCalendar = "*:0/5";
     };
   };
 

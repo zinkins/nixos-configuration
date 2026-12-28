@@ -1,11 +1,17 @@
 """Isolated subprocess tests: no system changes, network or real Git/Nix."""
+import importlib.util
 import os
+from unittest.mock import patch
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 
 SCRIPT = Path(__file__).with_name("nixos-config-sync.sh")
+spec = importlib.util.spec_from_file_location("alert", SCRIPT.with_name("nixos-config-alert.py"))
+alert = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(alert)
+
 MOCK = r"""#!/usr/bin/env python3
 import os, sys
 from pathlib import Path
@@ -175,6 +181,8 @@ class UpdateTests(unittest.TestCase):
                 self.assertEqual((self.p / "revision").read_text(), "old")
                 self.assertEqual(self.state("failed-revision").read_text().strip(), "new")
                 self.assertNotIn("nixos-rebuild switch ", self.calls())
+                stage = {"build-fail": "build", "dry-fail": "dry-activate", "release": "release"}[mode]
+                self.assertIn(alert.PHASES[stage], alert.incident(self.p / "state", "failed"))
                 before = self.calls().count("nix build ")
                 self.assertEqual(self.run_update().returncode, 0)
                 self.assertEqual(self.calls().count("nix build "), before)
@@ -197,6 +205,43 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual((self.p / "revision").read_text(), "new")
         self.assertNotIn(" reset ", self.calls())
         self.assertFalse(self.state("last-successful-revision").exists())
+
+    def test_alert_retry_deduplication_and_recovery(self):
+        state = self.p / "state"
+        sent = self.p / "sent"
+        self.state("blocked").write_text("phase=health-failed\ncandidate_revision=" + "a"*40 + "\nprivate=hidden")
+        self.assertIsNone(alert.incident(state, "activating"))
+        message = alert.incident(state, "failed")
+        self.assertIn(alert.PHASES["health-failed"], message)
+        self.assertIn("a"*12, message)
+        self.assertNotIn("hidden", message)
+        with patch.object(alert, "send", side_effect=[OSError(), None, None]) as send:
+            with self.assertRaises(OSError):
+                alert.notify(message, sent)
+            self.assertFalse(sent.exists())
+            alert.notify(alert.incident(state, "inactive"), sent)
+            alert.notify(message, sent)
+            self.assertEqual(send.call_count, 2)
+            self.state("blocked").unlink()
+            alert.notify(alert.incident(state, "inactive"), sent)
+            self.assertFalse(sent.exists())
+            alert.notify(alert.incident(state, "failed"), sent)
+            self.assertEqual(send.call_count, 3)
+        self.state("blocked").write_text("phase=manual-release-maintenance")
+        self.assertFalse(alert.incident(state, "inactive"))
+
+    def test_telegram_delivery_requires_api_confirmation(self):
+        (self.p / "telegram").write_text("123:dummy\n-123\n")
+        with patch.dict(os.environ, CREDENTIALS_DIRECTORY=str(self.p)), \
+                patch.object(alert.http.client, "HTTPSConnection") as https:
+            response = https.return_value.getresponse.return_value
+            response.status = 200
+            response.read.side_effect = [b'{"ok":false}', b'{"ok":true}']
+            with self.assertRaises(ValueError):
+                alert.send("test")
+            alert.send("test")
+            https.assert_called_with("api.telegram.org", timeout=15)
+            self.assertEqual(https.return_value.close.call_count, 2)
 
     def test_interrupted_activation_blocks_even_before_fetch(self):
         self.state("blocked").write_text("phase=activating\n")
