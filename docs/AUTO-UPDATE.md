@@ -62,12 +62,15 @@ The root service uses the declarative Git safe.directory setting for
 
 ### Telegram alerts on the server
 
-The local updater triggers `nixos-config-alert.service` on failure. Its
-independent timer also checks one minute after boot and every five minutes.
-It retries while a failure persists, including when a recovery latch prevents
-the updater from starting. A successful send is remembered across reboots
-until the incident changes or a healthy check clears it. This monitors current
-state, not a queue of historical events. Manual release holds are silent.
+The local updater triggers `nixos-config-alert-record.service` on failure.
+Its independent timer also checks one minute after boot and every five minutes.
+Incidents are recorded locally in `/var/lib/nixos-config-alert/queue.json`
+even if the VPN namespace is missing. A healthy check resets the current
+incident but does not discard unsent alerts. Identical pending incidents are
+coalesced; distinct pending failures are combined in one message when possible.
+The sender removes them only after Telegram confirms success. Repeated checks
+of the same persistent incident do not send duplicates. Manual release holds
+do not create new alerts.
 Messages include only predefined reasons, a validated short revision when
 available and a journal command. No repository secrets or GitHub Actions
 configuration are involved.
@@ -90,18 +93,21 @@ test without running a deployment:
 ```bash
 sudo systemctl start nixos-config-alert-test.service
 systemctl list-timers nixos-config-alert.timer
-sudo journalctl -u nixos-config-alert-test -u nixos-config-alert -n 20 --no-pager
+sudo journalctl -u nixos-config-alert-record -u nixos-config-alert-test -u nixos-config-alert -n 20 --no-pager
 ```
 
-Confirm receipt in Telegram. Both services use the [VPN namespace](AI-VPN.md)
+Confirm receipt in Telegram. Both delivery services use the [VPN namespace](AI-VPN.md)
 and its DNS configuration for HTTPS to `api.telegram.org`. They do not use
 the media proxy, which can be stopped during activation. If the namespace
 is missing, systemd skips the job. A successful start command alone does
 not prove delivery. Check `systemctl status ai-vpn-namespace amneziawg`
 and the alert journal if no message arrives. There is no direct fallback.
-The timer retries persistent incidents when the VPN recovers. After correcting
-a failed test, rerun it to clear the failed unit. A powered-off server or
-a permanent VPN outage requires an external monitor.
+The timer retries queued incidents when the VPN recovers, even if the updater
+is healthy by then. If the connection drops after Telegram accepts a message
+but before the sender receives confirmation, a retry can duplicate that
+message (Telegram does not provide an idempotency key). After correcting a
+failed test, rerun it to clear the failed unit. A powered-off server or a
+permanent VPN outage requires an external monitor.
 
 ### Recover from a blocked deployment
 

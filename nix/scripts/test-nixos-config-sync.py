@@ -208,7 +208,7 @@ class UpdateTests(unittest.TestCase):
 
     def test_alert_retry_deduplication_and_recovery(self):
         state = self.p / "state"
-        sent = self.p / "sent"
+        queue = self.p / "queue.json"
         self.state("blocked").write_text("phase=health-failed\ncandidate_revision=" + "a"*40 + "\nprivate=hidden")
         self.assertIsNone(alert.incident(state, "activating"))
         message = alert.incident(state, "failed")
@@ -216,19 +216,50 @@ class UpdateTests(unittest.TestCase):
         self.assertIn("a"*12, message)
         self.assertNotIn("hidden", message)
         with patch.object(alert, "send", side_effect=[OSError(), None, None]) as send:
+            # Recording never needs the network, even if the namespace is absent.
+            alert.record(message, queue)
+            alert.record(message, queue)
+            send.assert_not_called()
             with self.assertRaises(OSError):
-                alert.notify(message, sent)
-            self.assertFalse(sent.exists())
-            alert.notify(alert.incident(state, "inactive"), sent)
-            alert.notify(message, sent)
-            self.assertEqual(send.call_count, 2)
+                alert.deliver(queue)
+            self.assertEqual(alert.load_queue(queue)["pending"], [message])
             self.state("blocked").unlink()
-            alert.notify(alert.incident(state, "inactive"), sent)
-            self.assertFalse(sent.exists())
-            alert.notify(alert.incident(state, "failed"), sent)
+            # Recovery while VPN is still down must not lose the event.
+            alert.record(alert.incident(state, "inactive"), queue)
+            self.assertEqual(alert.load_queue(queue)["pending"], [message])
+            alert.deliver(queue)
+            alert.deliver(queue)
+            self.assertEqual(send.call_count, 2)
+            self.assertEqual(alert.load_queue(queue)["pending"], [])
+            # Another occurrence after recovery is a new incident.
+            alert.record(message, queue)
+            alert.deliver(queue)
+            alert.record(message, queue)
+            alert.deliver(queue)
             self.assertEqual(send.call_count, 3)
         self.state("blocked").write_text("phase=manual-release-maintenance")
         self.assertFalse(alert.incident(state, "inactive"))
+
+    def test_alert_batches_distinct_pending_incidents(self):
+        queue = self.p / "queue.json"
+        with patch.object(alert, "send") as send:
+            for message in ("first", "", "first", "second", None):
+                alert.record(message, queue)
+            self.assertEqual(alert.load_queue(queue)["pending"], ["first", "second"])
+            alert.deliver(queue)
+            send.assert_called_once_with("first\n\nsecond")
+            alert.record("second", queue)
+            alert.deliver(queue)
+            self.assertEqual(send.call_count, 1)
+            self.assertEqual(alert.load_queue(queue)["pending"], [])
+
+    def test_alert_records_during_delivery_without_losing_new_incident(self):
+        queue = self.p / "queue.json"
+        alert.record("first", queue)
+        with patch.object(alert, "send", side_effect=lambda _: alert.record("second", queue)):
+            alert.deliver(queue)
+        self.assertEqual(alert.load_queue(queue)["pending"], ["second"])
+        self.assertEqual(alert.load_queue(queue)["current"], "second")
 
     def test_alert_refuses_host_network_before_dns(self):
         with patch.object(alert.os.path, "samefile", return_value=False) as same, \

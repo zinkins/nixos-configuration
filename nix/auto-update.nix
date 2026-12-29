@@ -18,7 +18,7 @@ let
     path = [ pkgs.systemd ];
     serviceConfig = {
       Type = "oneshot";
-      ExecStart = "${pkgs.python3}/bin/python3 ${./scripts/nixos-config-alert.py}${if test then " --test" else ""}";
+      ExecStart = "${pkgs.python3}/bin/python3 ${./scripts/nixos-config-alert.py}${if test then " --test" else " --deliver"}";
       NetworkNamespacePath = "/run/netns/ai-vpn";
       # Unlike ip netns exec, systemd does not substitute the namespace DNS file.
       BindReadOnlyPaths = [ "/etc/netns/ai-vpn/resolv.conf:/etc/resolv.conf" ];
@@ -62,7 +62,7 @@ in
 
   systemd.services.nixos-config-sync = {
     description = "Safely pull, validate and activate NixOS configuration from Git";
-    onFailure = [ "nixos-config-alert.service" ];
+    onFailure = [ "nixos-config-alert-record.service" ];
     wants = [ "network-online.target" ];
     after = [ "network-online.target" ];
 
@@ -100,15 +100,33 @@ in
     };
   };
 
+  # Persist independently of VPN availability (including a missing namespace).
+  systemd.services.nixos-config-alert-record = {
+    description = "Record local NixOS update incidents for later delivery";
+    unitConfig.OnSuccess = "nixos-config-alert.service";
+    path = [ pkgs.systemd ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${pkgs.python3}/bin/python3 ${./scripts/nixos-config-alert.py}";
+      StateDirectory = "nixos-config-alert";
+      StateDirectoryMode = "0700";
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateTmp = true;
+      NoNewPrivileges = true;
+      RestrictAddressFamilies = [ "AF_UNIX" ];
+    };
+  };
   systemd.services.nixos-config-alert = alertService false;
   systemd.services.nixos-config-alert-test = alertService true;
 
-  # Recheck persistent failures after boot and when delivery was unavailable.
+  # Capture current incidents and retry queued delivery after boot or VPN recovery.
   systemd.timers.nixos-config-alert = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
       OnBootSec = "1min";
       OnCalendar = "*:0/5";
+      Unit = "nixos-config-alert-record.service";
     };
   };
 

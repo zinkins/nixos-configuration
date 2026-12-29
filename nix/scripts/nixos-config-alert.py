@@ -1,4 +1,6 @@
-"""Notify from local updater state only. Never forward journal or Git text."""
+"""Persist local updater incidents before attempting VPN-only delivery."""
+from contextlib import contextmanager
+import fcntl
 import http.client
 import json
 import os
@@ -8,7 +10,7 @@ import subprocess
 import sys
 
 SYNC = Path("/var/lib/nixos-config-sync")
-SENT = Path("/var/lib/nixos-config-alert/sent")
+QUEUE = Path("/var/lib/nixos-config-alert/queue.json")
 UNIT = "nixos-config-sync.service"
 PHASES = {
     "preflight": "прервана предварительная проверка",
@@ -69,16 +71,71 @@ def send(message):
         connection.close()
 
 
-def notify(message, sent):
+@contextmanager
+def locked(path):
+    with path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def load_queue(path):
+    if path.exists():
+        return json.loads(path.read_text())
+    # Preserve deduplication if the previous implementation was activated.
+    sent = path.with_name("sent")
+    return {"current": sent.read_text() if sent.exists() else "", "pending": []}
+
+
+def save_queue(path, state):
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w") as out:
+        json.dump(state, out, ensure_ascii=False)
+        out.flush()
+        os.fsync(out.fileno())
+    tmp.replace(path)
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def record(message, path):
     if message is None:
         return
-    if not message:
-        sent.unlink(missing_ok=True)
-    elif not sent.exists() or sent.read_text() != message:
-        send(message)
-        tmp = sent.with_suffix(".tmp")
-        tmp.write_text(message)
-        tmp.replace(sent)
+    with locked(path.with_suffix(".lock")):
+        state = load_queue(path)
+        if state["current"] == message:
+            return
+        state["current"] = message
+        if message and message not in state["pending"]:
+            state["pending"].append(message)
+        save_queue(path, state)
+
+
+def deliver(path):
+    # Only one sender; do not hold the state lock during network calls.
+    with locked(path.with_suffix(".delivery-lock")):
+        with locked(path.with_suffix(".lock")):
+            pending = load_queue(path)["pending"]
+        if not pending:
+            return
+        # Coalesce distinct incidents during an outage into one notification.
+        # Leave space for Telegram's 4096-character limit, including emoji.
+        batch = []
+        size = 0
+        for message in pending:
+            if batch and size + len(message.encode("utf-16-le")) // 2 + 2 > 3500:
+                break
+            batch.append(message)
+            size += len(message.encode("utf-16-le")) // 2 + 2
+        text = "\n\n".join(batch)
+        send(text)
+        # Keep every pending incident until Telegram acknowledges delivery.
+        with locked(path.with_suffix(".lock")):
+            state = load_queue(path)
+            state["pending"] = [message for message in state["pending"] if message not in batch]
+            save_queue(path, state)
 
 
 if __name__ == "__main__":
@@ -86,10 +143,12 @@ if __name__ == "__main__":
     try:
         if test:
             send("✅ NixOS · тест уведомлений с домашнего сервера")
+        elif "--deliver" in sys.argv:
+            deliver(QUEUE)
         else:
             status = subprocess.check_output(
                 ["systemctl", "show", "-p", "ActiveState", "--value", UNIT], text=True).strip()
-            notify(incident(SYNC, status), SENT)
+            record(incident(SYNC, status), QUEUE)
     except Exception as error:
         # A failed optional unit can break the next NixOS switch. Retry via the timer.
         print("Telegram alert failed (" + type(error).__name__ + ")", file=sys.stderr)
