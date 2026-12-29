@@ -9,6 +9,7 @@ let
   nixosRebuild = "${config.system.build.nixos-rebuild}/bin/nixos-rebuild";
 
   telegramFile = "/etc/nixos-telegram.conf";
+  emailFile = "/etc/nixos-email.conf";
   alertService = test: {
     description = "Notify Telegram about local NixOS configuration failures";
     # The updater stops the media proxy before switch. Use the existing
@@ -24,6 +25,29 @@ let
       BindReadOnlyPaths = [ "/etc/netns/ai-vpn/resolv.conf:/etc/resolv.conf" ];
       InaccessiblePaths = [ "-/run/nscd" ];
       LoadCredential = "telegram:${telegramFile}";
+      StateDirectory = "nixos-config-alert";
+      StateDirectoryMode = "0700";
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateTmp = true;
+      NoNewPrivileges = true;
+      TimeoutStartSec = "60s";
+    };
+  };
+
+  # SMTP deliberately stays on the host network, outside the VPN namespace.
+  # A Wants (not Requires) dependency lets the fallback run even if Telegram
+  # was skipped or failed due to a missing/unavailable VPN.
+  emailService = test: {
+    description = "Notify by email when Telegram delivery is unavailable";
+    unitConfig.ConditionPathExists = emailFile;
+    wants = if test then [ ] else [ "nixos-config-alert.service" ];
+    after = if test then [ ] else [ "nixos-config-alert.service" ];
+    environment.SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${pkgs.python3}/bin/python3 ${./scripts/nixos-config-alert.py}${if test then " --email-test" else " --email"}";
+      LoadCredential = "email:${emailFile}";
       StateDirectory = "nixos-config-alert";
       StateDirectoryMode = "0700";
       ProtectSystem = "strict";
@@ -103,7 +127,7 @@ in
   # Persist independently of VPN availability (including a missing namespace).
   systemd.services.nixos-config-alert-record = {
     description = "Record local NixOS update incidents for later delivery";
-    unitConfig.OnSuccess = "nixos-config-alert.service";
+    unitConfig.OnSuccess = [ "nixos-config-alert.service" "nixos-config-alert-email.service" ];
     path = [ pkgs.systemd ];
     serviceConfig = {
       Type = "oneshot";
@@ -119,6 +143,8 @@ in
   };
   systemd.services.nixos-config-alert = alertService false;
   systemd.services.nixos-config-alert-test = alertService true;
+  systemd.services.nixos-config-alert-email = emailService false;
+  systemd.services.nixos-config-alert-email-test = emailService true;
 
   # Capture current incidents and retry queued delivery after boot or VPN recovery.
   systemd.timers.nixos-config-alert = {

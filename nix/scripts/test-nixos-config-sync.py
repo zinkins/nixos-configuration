@@ -261,6 +261,82 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(alert.load_queue(queue)["pending"], ["second"])
         self.assertEqual(alert.load_queue(queue)["current"], "second")
 
+    def test_email_fallback_deduplicates_but_keeps_telegram_pending(self):
+        queue = self.p / "queue.json"
+        alert.record("first", queue)
+        with patch.object(alert, "send", side_effect=OSError()), \
+                patch.object(alert, "send_email") as send_email:
+            with self.assertRaises(OSError):
+                alert.deliver(queue)
+            alert.deliver_email(queue)
+            alert.deliver_email(queue)
+            self.assertEqual(send_email.call_count, 1)
+            self.assertIn("first", send_email.call_args.args[0])
+            self.assertEqual(alert.load_queue(queue)["pending"], ["first"])
+            self.assertEqual(alert.load_queue(queue)["emailed"], ["first"])
+            alert.record("", queue)
+            alert.record("second", queue)
+            alert.deliver_email(queue)
+            self.assertEqual(send_email.call_count, 2)
+            self.assertIn("second", send_email.call_args.args[0])
+            self.assertNotIn("first", send_email.call_args.args[0])
+        with patch.object(alert, "send") as send:
+            alert.deliver(queue)
+            send.assert_called_once_with("first\n\nsecond")
+        self.assertEqual(alert.load_queue(queue)["pending"], [])
+        self.assertEqual(alert.load_queue(queue)["emailed"], [])
+        with patch.object(alert, "send_email") as send_email:
+            alert.deliver_email(queue)
+            send_email.assert_not_called()
+
+    def test_email_retries_after_failure_and_handles_missing_telegram_namespace(self):
+        queue = self.p / "queue.json"
+        # No Telegram attempt is necessary to record or deliver email.
+        alert.record("offline", queue)
+        alert.record("", queue)
+        with patch.object(alert, "send_email", side_effect=[OSError(), None]) as send_email:
+            with self.assertRaises(OSError):
+                alert.deliver_email(queue)
+            self.assertEqual(alert.load_queue(queue)["emailed"], [])
+            alert.deliver_email(queue)
+            alert.deliver_email(queue)
+            self.assertEqual(send_email.call_count, 2)
+            self.assertEqual(alert.load_queue(queue)["pending"], ["offline"])
+
+    def test_email_no_copy_when_telegram_already_delivered(self):
+        queue = self.p / "queue.json"
+        alert.record("healthy path", queue)
+        with patch.object(alert, "send"), patch.object(alert, "send_email") as send_email:
+            alert.deliver(queue)
+            alert.deliver_email(queue)
+            send_email.assert_not_called()
+
+    def test_email_tls_and_smtp_acknowledgment(self):
+        import json
+        config = {"host": "smtp.example.net", "port": 465, "security": "ssl",
+                  "username": "test@example.net", "password": "dummy",
+                  "from": "test@example.net", "to": "recipient@example.net"}
+        (self.p / "email").write_text(json.dumps(config))
+        with patch.dict(os.environ, CREDENTIALS_DIRECTORY=str(self.p)), \
+                patch.object(alert.smtplib, "SMTP_SSL") as smtp, \
+                patch.object(alert.smtplib, "SMTP") as plain:
+            connection = smtp.return_value
+            connection.send_message.side_effect = [{"recipient@example.net": (550, b"refused")}, {}]
+            with self.assertRaises(ValueError):
+                alert.send_email("test")
+            alert.send_email("test")
+            plain.assert_not_called()
+            connection.login.assert_called_with("test@example.net", "dummy")
+            message = connection.send_message.call_args.args[0]
+            self.assertEqual(message["To"], "recipient@example.net")
+            self.assertEqual(connection.close.call_count, 2)
+            config.update(port=587, security="starttls")
+            (self.p / "email").write_text(json.dumps(config))
+            plain.return_value.send_message.return_value = {}
+            alert.send_email("test")
+            calls = [call[0] for call in plain.return_value.mock_calls]
+            self.assertEqual(calls, ["ehlo", "starttls", "ehlo", "login", "send_message", "close"])
+
     def test_alert_refuses_host_network_before_dns(self):
         with patch.object(alert.os.path, "samefile", return_value=False) as same, \
                 patch.object(alert.http.client, "HTTPSConnection") as https:

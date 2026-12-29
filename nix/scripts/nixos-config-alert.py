@@ -1,11 +1,15 @@
-"""Persist local updater incidents before attempting VPN-only delivery."""
+"""Persist local updater incidents; VPN-only Telegram and direct SMTP fallback."""
 from contextlib import contextmanager
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 import fcntl
 import http.client
 import json
 import os
 from pathlib import Path
 import re
+import smtplib
+import ssl
 import subprocess
 import sys
 
@@ -71,6 +75,43 @@ def send(message):
         connection.close()
 
 
+def send_email(message):
+    credentials = Path(os.environ["CREDENTIALS_DIRECTORY"]) / "email"
+    config = json.loads(credentials.read_text())
+    host, port, security = config["host"], config["port"], config["security"]
+    sender, recipient = config["from"], config["to"]
+    username, password = config["username"], config["password"]
+    if (not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9.-]+", host)
+            or type(port) is not int or not 1 <= port <= 65535
+            or security not in ("ssl", "starttls")
+            or not all(isinstance(address, str) and re.fullmatch(r"[^@\s,<>]+@[^@\s,<>]+", address)
+                       for address in (sender, recipient))
+            or not all(isinstance(value, str) and value for value in (username, password))):
+        raise ValueError("Invalid SMTP credentials")
+    email = EmailMessage()
+    email["From"] = sender
+    email["To"] = recipient
+    email["Subject"] = "NixOS: уведомление с домашнего сервера"
+    email["Date"] = formatdate(localtime=False, usegmt=True)
+    email["Message-ID"] = make_msgid(domain=sender.rsplit("@", 1)[1])
+    email.set_content(message)
+    context = ssl.create_default_context()
+    if security == "ssl":
+        connection = smtplib.SMTP_SSL(host, port, timeout=15, context=context)
+    else:
+        connection = smtplib.SMTP(host, port, timeout=15)
+    try:
+        if security == "starttls":
+            connection.ehlo()
+            connection.starttls(context=context)
+            connection.ehlo()
+        connection.login(username, password)
+        if connection.send_message(email, from_addr=sender, to_addrs=[recipient]):
+            raise ValueError("SMTP recipient refused")
+    finally:
+        connection.close()
+
+
 @contextmanager
 def locked(path):
     with path.open("a") as lock:
@@ -80,10 +121,12 @@ def locked(path):
 
 def load_queue(path):
     if path.exists():
-        return json.loads(path.read_text())
+        state = json.loads(path.read_text())
+        state.setdefault("emailed", [])
+        return state
     # Preserve deduplication if the previous implementation was activated.
     sent = path.with_name("sent")
-    return {"current": sent.read_text() if sent.exists() else "", "pending": []}
+    return {"current": sent.read_text() if sent.exists() else "", "pending": [], "emailed": []}
 
 
 def save_queue(path, state):
@@ -135,13 +178,36 @@ def deliver(path):
         with locked(path.with_suffix(".lock")):
             state = load_queue(path)
             state["pending"] = [message for message in state["pending"] if message not in batch]
+            state["emailed"] = [message for message in state["emailed"] if message not in batch]
+            save_queue(path, state)
+
+
+def deliver_email(path):
+    # The host-network unit runs after the Telegram attempt, even if the
+    # VPN namespace was missing. Serialize both senders, not the recorder.
+    with locked(path.with_suffix(".delivery-lock")):
+        with locked(path.with_suffix(".lock")):
+            state = load_queue(path)
+            batch = [message for message in state["pending"] if message not in state["emailed"]]
+        if not batch:
+            return
+        send_email("Резервное уведомление: доставка через Telegram пока не подтверждена.\n\n"
+                   + "\n\n".join(batch))
+        with locked(path.with_suffix(".lock")):
+            state = load_queue(path)
+            # Email is a backup copy, not a Telegram acknowledgment.
+            state["emailed"].extend(message for message in batch if message in state["pending"])
             save_queue(path, state)
 
 
 if __name__ == "__main__":
-    test = "--test" in sys.argv
+    test = "--test" in sys.argv or "--email-test" in sys.argv
     try:
-        if test:
+        if "--email-test" in sys.argv:
+            send_email("✅ NixOS · тест резервных уведомлений с домашнего сервера")
+        elif "--email" in sys.argv:
+            deliver_email(QUEUE)
+        elif test:
             send("✅ NixOS · тест уведомлений с домашнего сервера")
         elif "--deliver" in sys.argv:
             deliver(QUEUE)
@@ -151,5 +217,5 @@ if __name__ == "__main__":
             record(incident(SYNC, status), QUEUE)
     except Exception as error:
         # A failed optional unit can break the next NixOS switch. Retry via the timer.
-        print("Telegram alert failed (" + type(error).__name__ + ")", file=sys.stderr)
+        print("NixOS alert failed (" + type(error).__name__ + ")", file=sys.stderr)
         sys.exit(1 if test else 0)
