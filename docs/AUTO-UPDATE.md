@@ -60,6 +60,106 @@ These are not application data backups.
 The root service uses the declarative Git safe.directory setting for
 `/etc/nixos`. The journal contains the stage and reason for each failure.
 
+### Telegram and backup email alerts on the server
+
+The local updater triggers `nixos-config-alert-record.service` on failure.
+Its independent timer also checks one minute after boot and every five minutes.
+Incidents are recorded locally in `/var/lib/nixos-config-alert/queue.json`
+even if the VPN namespace is missing. A healthy check resets the current
+incident but does not discard unsent alerts. Identical pending incidents are
+coalesced; distinct pending failures are combined in one message when possible.
+The sender removes them only after Telegram confirms success. Repeated checks
+of the same persistent incident do not send duplicates. Manual release holds
+do not create new alerts.
+Messages include only predefined reasons, a validated short revision when
+available and a journal command. No repository secrets or GitHub Actions
+configuration are involved.
+
+Start the bot in the destination chat. On the host, create the credential
+file outside the repository. For initial setup only:
+
+```bash
+sudo touch /etc/nixos-telegram.conf
+sudo chown root:root /etc/nixos-telegram.conf
+sudo chmod 600 /etc/nixos-telegram.conf
+sudoedit /etc/nixos-telegram.conf
+```
+
+Enter exactly two lines, the bot token and then the numeric chat ID, without
+quotes or variable names. The file is read via systemd LoadCredential at
+each start. Removing it disables delivery. After the new generation is active,
+test without running a deployment:
+
+```bash
+sudo systemctl start nixos-config-alert-test.service
+systemctl list-timers nixos-config-alert.timer
+sudo journalctl -u nixos-config-alert-record -u nixos-config-alert-test -u nixos-config-alert -n 20 --no-pager
+```
+
+Confirm receipt in Telegram. Both Telegram services use the [VPN namespace](AI-VPN.md)
+and its DNS configuration for HTTPS to `api.telegram.org`. They do not use
+the media proxy, which can be stopped during activation. If the namespace
+is missing, systemd skips the job. A successful start command alone does
+not prove delivery. Check `systemctl status ai-vpn-namespace amneziawg`
+and the alert journal if no message arrives. There is no direct fallback.
+The timer retries queued incidents when the VPN recovers, even if the updater
+is healthy by then. If the connection drops after Telegram accepts a message
+but before the sender receives confirmation, a retry can duplicate that
+message (Telegram does not provide an idempotency key). After correcting a
+failed test, rerun it to clear the failed unit.
+
+#### Backup email without VPN
+
+Optionally configure an authenticated SMTP relay in a root-only file on
+the server. The fallback runs on the normal host network after the Telegram
+attempt, including when that unit is skipped because the VPN namespace is
+missing. It sends a copy of pending incidents once, then remembers the SMTP
+acknowledgment across restarts. When the VPN returns, Telegram still delivers
+its queued copy; subsequent retry checks do not repeatedly email the same
+pending incident. Both channels require a working route to their respective
+services. A powered-off server or loss of all network access needs an external
+monitor.
+
+For initial setup (do not put addresses or credentials in Git):
+
+```bash
+sudo touch /etc/nixos-email.conf
+sudo chown root:root /etc/nixos-email.conf
+sudo chmod 600 /etc/nixos-email.conf
+sudoedit /etc/nixos-email.conf
+```
+
+The file contains JSON, for example with an SMTP account used as sender
+and your chosen destination:
+
+```json
+{
+  "host": "smtp.example.net",
+  "port": 465,
+  "security": "ssl",
+  "username": "sender@example.net",
+  "password": "SMTP_APP_PASSWORD",
+  "from": "sender@example.net",
+  "to": "recipient@example.net"
+}
+```
+
+Use the relay's actual SMTP settings; `security` must be `ssl` (implicit TLS)
+or `starttls` (typically port 587). SMTP authentication always uses TLS with
+certificate verification. For Gmail, an app password may be needed. The
+recipient address alone does not provide permission to use a mail relay.
+Removing this credential file disables SMTP fallback. After activation,
+test direct delivery without a production failure:
+
+```bash
+sudo systemctl start nixos-config-alert-email-test.service
+sudo journalctl -u nixos-config-alert-email-test -u nixos-config-alert-email -n 20 --no-pager
+```
+
+Confirm actual receipt in the destination mailbox. SMTP accepting a message
+does not guarantee inbox delivery. As with Telegram, a lost confirmation
+after acceptance can lead to a duplicate on retry.
+
 ### Recover from a blocked deployment
 
 Stop the timer and inspect the state before taking further action:

@@ -1,11 +1,17 @@
 """Isolated subprocess tests: no system changes, network or real Git/Nix."""
+import importlib.util
 import os
+from unittest.mock import patch
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 
 SCRIPT = Path(__file__).with_name("nixos-config-sync.sh")
+spec = importlib.util.spec_from_file_location("alert", SCRIPT.with_name("nixos-config-alert.py"))
+alert = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(alert)
+
 MOCK = r"""#!/usr/bin/env python3
 import os, sys
 from pathlib import Path
@@ -175,6 +181,8 @@ class UpdateTests(unittest.TestCase):
                 self.assertEqual((self.p / "revision").read_text(), "old")
                 self.assertEqual(self.state("failed-revision").read_text().strip(), "new")
                 self.assertNotIn("nixos-rebuild switch ", self.calls())
+                stage = {"build-fail": "build", "dry-fail": "dry-activate", "release": "release"}[mode]
+                self.assertIn(alert.PHASES[stage], alert.incident(self.p / "state", "failed"))
                 before = self.calls().count("nix build ")
                 self.assertEqual(self.run_update().returncode, 0)
                 self.assertEqual(self.calls().count("nix build "), before)
@@ -197,6 +205,159 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual((self.p / "revision").read_text(), "new")
         self.assertNotIn(" reset ", self.calls())
         self.assertFalse(self.state("last-successful-revision").exists())
+
+    def test_alert_retry_deduplication_and_recovery(self):
+        state = self.p / "state"
+        queue = self.p / "queue.json"
+        self.state("blocked").write_text("phase=health-failed\ncandidate_revision=" + "a"*40 + "\nprivate=hidden")
+        self.assertIsNone(alert.incident(state, "activating"))
+        message = alert.incident(state, "failed")
+        self.assertIn(alert.PHASES["health-failed"], message)
+        self.assertIn("a"*12, message)
+        self.assertNotIn("hidden", message)
+        with patch.object(alert, "send", side_effect=[OSError(), None, None]) as send:
+            # Recording never needs the network, even if the namespace is absent.
+            alert.record(message, queue)
+            alert.record(message, queue)
+            send.assert_not_called()
+            with self.assertRaises(OSError):
+                alert.deliver(queue)
+            self.assertEqual(alert.load_queue(queue)["pending"], [message])
+            self.state("blocked").unlink()
+            # Recovery while VPN is still down must not lose the event.
+            alert.record(alert.incident(state, "inactive"), queue)
+            self.assertEqual(alert.load_queue(queue)["pending"], [message])
+            alert.deliver(queue)
+            alert.deliver(queue)
+            self.assertEqual(send.call_count, 2)
+            self.assertEqual(alert.load_queue(queue)["pending"], [])
+            # Another occurrence after recovery is a new incident.
+            alert.record(message, queue)
+            alert.deliver(queue)
+            alert.record(message, queue)
+            alert.deliver(queue)
+            self.assertEqual(send.call_count, 3)
+        self.state("blocked").write_text("phase=manual-release-maintenance")
+        self.assertFalse(alert.incident(state, "inactive"))
+
+    def test_alert_batches_distinct_pending_incidents(self):
+        queue = self.p / "queue.json"
+        with patch.object(alert, "send") as send:
+            for message in ("first", "", "first", "second", None):
+                alert.record(message, queue)
+            self.assertEqual(alert.load_queue(queue)["pending"], ["first", "second"])
+            alert.deliver(queue)
+            send.assert_called_once_with("first\n\nsecond")
+            alert.record("second", queue)
+            alert.deliver(queue)
+            self.assertEqual(send.call_count, 1)
+            self.assertEqual(alert.load_queue(queue)["pending"], [])
+
+    def test_alert_records_during_delivery_without_losing_new_incident(self):
+        queue = self.p / "queue.json"
+        alert.record("first", queue)
+        with patch.object(alert, "send", side_effect=lambda _: alert.record("second", queue)):
+            alert.deliver(queue)
+        self.assertEqual(alert.load_queue(queue)["pending"], ["second"])
+        self.assertEqual(alert.load_queue(queue)["current"], "second")
+
+    def test_email_fallback_deduplicates_but_keeps_telegram_pending(self):
+        queue = self.p / "queue.json"
+        alert.record("first", queue)
+        with patch.object(alert, "send", side_effect=OSError()), \
+                patch.object(alert, "send_email") as send_email:
+            with self.assertRaises(OSError):
+                alert.deliver(queue)
+            alert.deliver_email(queue)
+            alert.deliver_email(queue)
+            self.assertEqual(send_email.call_count, 1)
+            self.assertIn("first", send_email.call_args.args[0])
+            self.assertEqual(alert.load_queue(queue)["pending"], ["first"])
+            self.assertEqual(alert.load_queue(queue)["emailed"], ["first"])
+            alert.record("", queue)
+            alert.record("second", queue)
+            alert.deliver_email(queue)
+            self.assertEqual(send_email.call_count, 2)
+            self.assertIn("second", send_email.call_args.args[0])
+            self.assertNotIn("first", send_email.call_args.args[0])
+        with patch.object(alert, "send") as send:
+            alert.deliver(queue)
+            send.assert_called_once_with("first\n\nsecond")
+        self.assertEqual(alert.load_queue(queue)["pending"], [])
+        self.assertEqual(alert.load_queue(queue)["emailed"], [])
+        with patch.object(alert, "send_email") as send_email:
+            alert.deliver_email(queue)
+            send_email.assert_not_called()
+
+    def test_email_retries_after_failure_and_handles_missing_telegram_namespace(self):
+        queue = self.p / "queue.json"
+        # No Telegram attempt is necessary to record or deliver email.
+        alert.record("offline", queue)
+        alert.record("", queue)
+        with patch.object(alert, "send_email", side_effect=[OSError(), None]) as send_email:
+            with self.assertRaises(OSError):
+                alert.deliver_email(queue)
+            self.assertEqual(alert.load_queue(queue)["emailed"], [])
+            alert.deliver_email(queue)
+            alert.deliver_email(queue)
+            self.assertEqual(send_email.call_count, 2)
+            self.assertEqual(alert.load_queue(queue)["pending"], ["offline"])
+
+    def test_email_no_copy_when_telegram_already_delivered(self):
+        queue = self.p / "queue.json"
+        alert.record("healthy path", queue)
+        with patch.object(alert, "send"), patch.object(alert, "send_email") as send_email:
+            alert.deliver(queue)
+            alert.deliver_email(queue)
+            send_email.assert_not_called()
+
+    def test_email_tls_and_smtp_acknowledgment(self):
+        import json
+        config = {"host": "smtp.example.net", "port": 465, "security": "ssl",
+                  "username": "test@example.net", "password": "dummy",
+                  "from": "test@example.net", "to": "recipient@example.net"}
+        (self.p / "email").write_text(json.dumps(config))
+        with patch.dict(os.environ, CREDENTIALS_DIRECTORY=str(self.p)), \
+                patch.object(alert.smtplib, "SMTP_SSL") as smtp, \
+                patch.object(alert.smtplib, "SMTP") as plain:
+            connection = smtp.return_value
+            connection.send_message.side_effect = [{"recipient@example.net": (550, b"refused")}, {}]
+            with self.assertRaises(ValueError):
+                alert.send_email("test")
+            alert.send_email("test")
+            plain.assert_not_called()
+            connection.login.assert_called_with("test@example.net", "dummy")
+            message = connection.send_message.call_args.args[0]
+            self.assertEqual(message["To"], "recipient@example.net")
+            self.assertEqual(connection.close.call_count, 2)
+            config.update(port=587, security="starttls")
+            (self.p / "email").write_text(json.dumps(config))
+            plain.return_value.send_message.return_value = {}
+            alert.send_email("test")
+            calls = [call[0] for call in plain.return_value.mock_calls]
+            self.assertEqual(calls, ["ehlo", "starttls", "ehlo", "login", "send_message", "close"])
+
+    def test_alert_refuses_host_network_before_dns(self):
+        with patch.object(alert.os.path, "samefile", return_value=False) as same, \
+                patch.object(alert.http.client, "HTTPSConnection") as https:
+            with self.assertRaises(RuntimeError):
+                alert.send("test")
+            same.assert_called_once_with("/proc/self/ns/net", "/run/netns/ai-vpn")
+            https.assert_not_called()
+
+    @patch("os.path.samefile", return_value=True)
+    def test_telegram_delivery_requires_api_confirmation(self, _samefile):
+        (self.p / "telegram").write_text("123:dummy\n-123\n")
+        with patch.dict(os.environ, CREDENTIALS_DIRECTORY=str(self.p)), \
+                patch.object(alert.http.client, "HTTPSConnection") as https:
+            response = https.return_value.getresponse.return_value
+            response.status = 200
+            response.read.side_effect = [b'{"ok":false}', b'{"ok":true}']
+            with self.assertRaises(ValueError):
+                alert.send("test")
+            alert.send("test")
+            https.assert_called_with("api.telegram.org", timeout=15)
+            self.assertEqual(https.return_value.close.call_count, 2)
 
     def test_interrupted_activation_blocks_even_before_fetch(self):
         self.state("blocked").write_text("phase=activating\n")

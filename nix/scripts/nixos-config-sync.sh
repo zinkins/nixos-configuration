@@ -102,6 +102,8 @@ preflight_failure() {
     exit 1
   fi
   git_cmd reset --keep "$old_rev"
+  # Optional alert detail must never interfere with recovery.
+  printf '%s\n' "${2:-precheck}" > "$state_dir/failed-stage" || true
   write_state "$failed_revision" "$new_rev"
   rm -f "$blocked"
   sync -f "$state_dir"
@@ -112,7 +114,7 @@ if ! new_release="$(nix eval --raw --no-update-lock-file "$attr.nixos.release")"
   preflight_failure "Release evaluation failed"
 fi
 if [ "$old_release" != "$new_release" ]; then
-  preflight_failure "Release transition $old_release -> $new_release requires manual boot-based maintenance"
+  preflight_failure "Release transition $old_release -> $new_release requires manual boot-based maintenance" release
 fi
 
 echo "Building complete candidate closure..."
@@ -120,7 +122,7 @@ if ! nix build --no-update-lock-file --out-link "$state_dir/candidate" "$attr.bu
   echo "First build failed; retrying once after a short delay." >&2
   sleep "$build_retry_delay"
   if ! nix build --no-update-lock-file --out-link "$state_dir/candidate" "$attr.build.toplevel"; then
-    preflight_failure "Both build attempts failed"
+    preflight_failure "Both build attempts failed" build
   fi
 fi
 candidate_system="$(readlink -f "$state_dir/candidate")"
@@ -128,7 +130,7 @@ if [ ! -x "$candidate_system/bin/switch-to-configuration" ]; then
   preflight_failure "Candidate closure is invalid"
 fi
 if ! "$nixos_rebuild" dry-activate --flake "$flake"; then
-  preflight_failure "Dry activation failed"
+  preflight_failure "Dry activation failed" dry-activate
 fi
 if ! clean_git || [ "$(git_cmd rev-parse HEAD)" != "$new_rev" ]; then
   echo "Checkout changed during preflight; leaving recovery latch in place." >&2
@@ -222,7 +224,7 @@ fi
 
 write_state "$state_dir/last-successful-revision" "$new_rev"
 write_state "$state_dir/last-seen-revision" "$new_rev"
-rm -f "$blocked" "$failed_revision"
+rm -f "$blocked" "$failed_revision" "$state_dir/failed-stage"
 sync -f "$state_dir"
 echo "Revision $new_rev activated and local health checks passed."
 resume_optional
