@@ -30,7 +30,11 @@ adguard.example.net {
 prowlarr.example.net {
 	import phone_tls
 	reverse_proxy 127.0.0.1:19696 {
+		# Prowlarr also validates X-Forwarded-Host. Keep its LAN allowlist
+		# intact and translate only its own absolute loopback redirects.
 		header_up Host 127.0.0.1:9696
+		header_up -X-Forwarded-Host
+		header_down Location "^https?://127[.]0[.]0[.]1:9696(/.*)$" "https://{http.request.hostport}$1"
 	}
 }
 

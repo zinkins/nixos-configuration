@@ -275,8 +275,12 @@ pkgs.testers.runNixOSTest {
         top_level = "-H 'Sec-Fetch-Mode: navigate'"
         for host in ("adguard.example.net", "prowlarr.example.net", "qbittorrent.example.net"):
             client.fail(f"curl --max-time 5 --resolve {host}:18443:127.0.0.1 -sS https://{host}:18443/")
+        prowlarr_url = "https://prowlarr.example.net:18443"
         prowlarr_args = f"--resolve prowlarr.example.net:18443:127.0.0.1 {client_cert}"
-        assert json.loads(curl("https://prowlarr.example.net:18443/fixture", prowlarr_args))["host"] == "127.0.0.1:9696"
+        payload = json.loads(curl(prowlarr_url + "/fixture", prowlarr_args))
+        assert payload["host"] == "127.0.0.1:9696" and payload["forwardedHost"] is None, payload
+        redirect = curl(prowlarr_url + "/fixture-login", f"{prowlarr_args} -D - -o /dev/null")
+        assert f"location: {prowlarr_url}/login?returnurl=%2f" in redirect.lower(), redirect
         qb_url = "https://qbittorrent.example.net:18443"
         qb_args = f"--resolve qbittorrent.example.net:18443:127.0.0.1 {client_cert}"
         assert code(qb_url + "/", f"{qb_args} {top_level}") == "401"

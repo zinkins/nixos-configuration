@@ -31,7 +31,10 @@ services are not published by this relay.
    `/etc/remote-access/client-ca.pem`. Sign a dedicated client certificate
    per device, distribute its private key through a local password-protected
    PKCS#12 bundle, and keep the CA signing key off the relay. AdGuard and
-   Prowlarr keep their own application logins. qBittorrent currently exempts
+   Prowlarr keep their own application logins. The Prowlarr proxy keeps the
+   upstream Host local and converts its loopback login redirect back to
+   the public HTTPS host, without widening the application's host allowlist.
+   qBittorrent currently exempts
    local requests for Prowlarr; do not rely on its login for the relay.
    Before starting the Caddy unit, provision a root-owned mode-0600 file
    `/etc/remote-access/qbittorrent-users` containing one line with a chosen
