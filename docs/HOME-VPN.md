@@ -3,9 +3,9 @@
 This document describes the site-to-site tunnel used to reach the home NixOS
 server from clients already connected to the VPS through AmneziaWG 2.0.
 
-The home tunnel is deliberately separate from the existing AmneziaWG tunnel on
-the NixOS host. It uses standard WireGuard and does not replace the host's normal
-default route.
+The home tunnel uses standard WireGuard with its own peers and routes. It can
+travel directly or use the existing AmneziaWG tunnel as a transport without
+replacing the host's normal default route.
 
 ## Architecture
 
@@ -110,6 +110,40 @@ remote device  --> Express UDP <AWG2_UDP_PORT>  --> Yggdrasil --> Timeweb AWG2
 To roll back, first revert the client endpoint and remove the NixOS endpoint
 file (effective on the next `wg-home` start). Verify the direct path before
 stopping the relay instances and removing the two Yggdrasil firewall rules.
+
+### When raw WireGuard UDP to Express is unreliable
+
+Keep the Timeweb AmneziaWG2 profile (including its optional Express relay)
+for remote devices. Only the **site-to-site** transport changes: send
+`wg-home` packets inside the homelab's working `awg0` connection, through
+the cascade to Timeweb's `wg-cascade` **IPv4** address. This requires
+reachability to that address from `awg0`, including return traffic.
+On Timeweb, obtain the address with `ip -4 -o addr show dev wg-cascade`.
+If needed, allow only its `wg-home` UDP port on `wg-cascade` from the
+Express cascade peer in the Timeweb firewall.
+
+Replace the root-owned endpoint file on homelab with:
+
+```ini
+WG_HOME_TRANSPORT=amnezia
+WG_HOME_ENDPOINT=<TIMEWEB_CASCADE_IPV4>:<WG_PORT>
+```
+
+Activate module changes via the normal PR deployment. If staging the file
+before that deployment, do not restart the old unit with the new file.
+Only marked `wg-home` outer packets to that single IPv4 endpoint use the
+existing Amnezia routing table. If the route is missing or the peer roams
+to another address, marked traffic is blocked rather than sent directly
+via the ISP. The `wg-home` MTU is reduced to 1240 to fit the 1320-byte
+cascade link. The normal host route and the VPN routing of other services
+remain unchanged. The public Express site-to-site listener is not used in
+this mode; the separate Amnezia listener can still be used by remote devices.
+
+After deployment, check the fresh handshake on Timeweb and confirm that the
+peer endpoint is the Express cascade IPv4 address, not its Yggdrasil IPv6
+address. Test `.home` on Timeweb, then with the Timeweb profile from mobile
+data. To roll back to the public UDP relay, remove `WG_HOME_TRANSPORT` and
+restore the Express endpoint, then have the operator restart `wg-home`.
 
 ## Values used below
 
