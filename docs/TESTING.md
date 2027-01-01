@@ -152,8 +152,8 @@ this scenario. No production database or data are mutated.
 ## Fifth scenario: DNS, Caddy and Homepage
 
 `tests/web.nix` imports the production AdGuard Home/dnsmasq, Caddy,
-Homepage, family-status, school-diary, family-location and Immich
-remote-access/Fail2ban modules. Two isolated guests use the actual LAN
+Homepage, family-status, school-diary, family-location, Immich
+remote-access/Fail2ban and the outbound SSH relay modules. Two isolated guests use the actual LAN
 firewall and a synthetic external DNS upstream. Tests check:
 
 - Dynamic dnsmasq records from the default-route interface, UDP/TCP
@@ -162,6 +162,9 @@ firewall and a synthetic external DNS upstream. Tests check:
   and AdGuard admin authentication with disposable credentials.
 - Local HTTP virtual host routing, qBittorrent Host/Origin/Referer
   rewrites, and denial of direct LAN access to private backend ports.
+- Reverse SSH forwarding with fixture keys and the relay sshd policy;
+  only loopback listeners, pinned home host key, scoped jump target and
+  removal of the UI forward when the tunnel stops.
 - Real Homepage rendering/API and Host allow-list; real diary
   import, origin validation and persistence; the local location
   page and API without 2GIS credentials; status when ZFS is absent.

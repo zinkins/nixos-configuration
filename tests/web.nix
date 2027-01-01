@@ -219,7 +219,8 @@ pkgs.testers.runNixOSTest {
         client.wait_for_unit("sshd.service")
         server.fail(f"systemctl is-active {relay_unit}")
         def sshd_policy(machine, connection):
-            return machine.succeed("${pkgs.openssh}/bin/sshd -T -f /etc/ssh/sshd_config -C " + shlex.quote(connection)).splitlines()
+            # OpenSSH 10.6 capitalizes the option names in its dump.
+            return machine.succeed("${pkgs.openssh}/bin/sshd -T -f /etc/ssh/sshd_config -C " + shlex.quote(connection)).lower().splitlines()
 
         home_policy = sshd_policy(server, "user=root,host=localhost,addr=127.0.0.1,laddr=127.0.0.1,lport=22")
         assert "authenticationmethods publickey" in home_policy, home_policy
