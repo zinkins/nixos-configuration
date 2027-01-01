@@ -20,8 +20,8 @@ HTTP-only for older LAN devices. Two separate public HTTPS vhosts share
 port 443 with Caddy-managed ACME certificates: `photos.zinkin.me` routes
 only to Immich Public Proxy on localhost:3125; `immich.zinkin.me` routes
 to the authenticated Immich API on localhost:2283 only after the local
-activation marker is created. No external access to `.home` sites or
-other dashboards is intended.
+activation marker is created. Keep `.home` sites and other dashboards off
+public listeners; outside the LAN, reach them through the [home VPN](HOME-VPN.md).
 See `IMMICH.md` for DNS, router NAT, and operational requirements.
 
 ## DNS architecture
