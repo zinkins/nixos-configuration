@@ -37,7 +37,9 @@ pkgs.testers.runNixOSTest {
   globalTimeout = pkgs.lib.mkForce 1200;
 
   nodes.machine = { config, lib, pkgs, ... }: {
-    imports = [ ../nix/adguard-cloud.nix ../nix/media.nix ../nix/amnezia.nix ../nix/byparr.nix ];
+    imports = [ ../nix/adguard-cloud.nix ../nix/media.nix ../nix/amnezia.nix ../nix/byparr.nix ../nix/home-vpn.nix ];
+    # Start wg-home only with the isolated fixture endpoint, never the default.
+    networking.wg-quick.interfaces.wg-home.autostart = lib.mkForce false;
     # No physical Intel GPU. The same Jellyfin service runs in software mode.
     hardware.graphics.enable = lib.mkForce false;
     hardware.graphics.extraPackages = lib.mkForce [];
@@ -139,6 +141,27 @@ pkgs.testers.runNixOSTest {
         assert "awg0" in machine.succeed("ip -4 route get 192.0.2.10 from 10.250.0.2")
         assert original_route.split(" uid ")[0] == machine.succeed("ip -4 route get 192.0.2.10").split(" uid ")[0]
         exitnode.succeed("journalctl -u servarr-fixture --no-pager -o cat | grep '10.250.0.2.*GET /v1/ping'")
+
+    with subtest("Home VPN outer traffic uses only its selected Amnezia route"):
+        machine.succeed("umask 077; printf 'WG_HOME_TRANSPORT=amnezia\\nWG_HOME_ENDPOINT=192.0.2.10:51822\\n' > /etc/wireguard/wg-home-endpoint.env")
+        machine.succeed("systemctl start wg-quick-wg-home.service")
+        wg = "${pkgs.wireguard-tools}/bin/wg"
+        mark = machine.succeed(f"{wg} show wg-home fwmark").strip()
+        assert mark != "off"
+        assert "192.0.2.10:51822" in machine.succeed(f"{wg} show wg-home endpoints")
+        assert "mtu 1240" in machine.succeed("ip link show wg-home")
+        selected = f"ip -4 route get 192.0.2.10 mark {mark}"
+        assert "dev awg0" in machine.succeed(selected)
+        assert "dev awg0" not in machine.succeed("ip -4 route get 192.0.2.10")
+        machine.fail(f"ip -4 route get 192.0.2.11 from 10.250.0.2 mark {mark}")
+        assert "prohibit" in machine.succeed("ip -6 rule show | grep -F " + shlex.quote(mark))
+        machine.succeed("ip -4 route del default dev awg0 table 51820")
+        machine.fail(selected)
+        machine.succeed("ip -4 route add default dev awg0 table 51820")
+        assert "dev awg0" in machine.succeed(selected)
+        machine.succeed("systemctl stop wg-quick-wg-home.service")
+        assert "dev awg0" not in machine.succeed(selected)
+        machine.fail("ip -6 rule show | grep -F " + shlex.quote(mark))
 
     with subtest("Run real media services and preserve existing host configuration"):
         machine.wait_for_unit("qbittorrent.service")

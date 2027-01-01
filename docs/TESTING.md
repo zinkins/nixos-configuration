@@ -76,6 +76,11 @@ Stopping the tunnel must prevent indexer definition downloads, while qBittorrent
 and the host's direct route remain available. Restarting restores the
 proxy and Byparr.
 
+The VM also checks the real `wg-home` module in nested Amnezia mode: only
+marked packets to the configured endpoint use `awg0`, restoring the
+Amnezia route restores forwarding, and removing it does not fall back to
+the direct path. Stopping `wg-home` removes its policy rules.
+
 This checks the controlled tunnel topology, not the live external VPN
 provider, Cloudflare challenges, or all possible IPv6/DNS paths.
 
