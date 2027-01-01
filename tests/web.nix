@@ -29,7 +29,9 @@ pkgs.testers.runNixOSTest {
       ../nix/family-location.nix
       ../nix/family-location-dashboard.nix
       ../nix/immich-remote.nix
+      ../nix/remote-access.nix
     ];
+    services.openssh = { enable = true; openFirewall = false; };
     networking.firewall.enable = lib.mkForce true;
     # Local DNS is generated from the real default route after boot.
     systemd.services.dnsmasq.wantedBy = lib.mkForce [];
@@ -83,6 +85,13 @@ pkgs.testers.runNixOSTest {
     networking.firewall.enable = lib.mkForce true;
     networking.firewall.allowedTCPPorts = [ 443 1053 ];
     networking.firewall.allowedUDPPorts = [ 1053 ];
+    services.openssh = {
+      enable = true;
+      settings.UsePAM = true;
+      extraConfig = builtins.readFile ../docs/examples/remote-access-sshd.conf;
+    };
+    users.users.remote-access-tunnel = { isSystemUser = true; group = "nogroup"; };
+    users.users.remote-access-jump = { isSystemUser = true; group = "nogroup"; };
     security.pki.certificateFiles = [ "${certs}/ca.crt" ];
     services.dnsmasq = {
       enable = true;
@@ -203,6 +212,30 @@ pkgs.testers.runNixOSTest {
         assert isinstance(locations, dict), locations
         status = json.loads(server.succeed("curl -fsS http://127.0.0.1:8083/status"))
         assert status["zfs"] == "Недоступен", status
+
+    with subtest("Reverse SSH relay exposes only loopback web and SSH listeners"):
+        relay_unit = "remote-access-tunnel.service"
+        server.wait_for_unit("sshd.service")
+        client.wait_for_unit("sshd.service")
+        server.fail(f"systemctl is-active {relay_unit}")
+        server.succeed("sshd -T -C user=root,addr=127.0.0.1,laddr=127.0.0.1 | grep -Fx 'authenticationmethods publickey'")
+        server.succeed("sshd -T -C user=root,addr=127.0.0.1,laddr=127.0.0.1 | grep -Fx 'permitrootlogin no'")
+        server.succeed("install -d -m 700 /etc/remote-access; ssh-keygen -q -t ed25519 -N \"\" -f /etc/remote-access/tunnel_key")
+        tunnel_key = shlex.quote(server.succeed("cut -d' ' -f1,2 /etc/remote-access/tunnel_key.pub").strip())
+        client.succeed("install -d -m 755 /etc/ssh/remote-access-keys; printf '%s\\n' " + tunnel_key + " > /etc/ssh/remote-access-keys/remote-access-tunnel")
+        relay_key = shlex.quote(client.succeed("cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub").strip())
+        server.succeed("printf 'remote-access-relay %s\\n' " + relay_key + " > /etc/remote-access/relay_known_hosts")
+        server.succeed("printf 'Host remote-access-relay\\n  HostName 192.168.1.1\\n' > /etc/remote-access/relay.conf")
+        server.succeed(f"systemctl start {relay_unit}")
+        client.wait_until_succeeds("curl --max-time 3 -sS -o /dev/null http://127.0.0.1:13000/")
+        home_key = shlex.quote(server.succeed("cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub").strip())
+        client.succeed("ssh-keyscan -T 3 -t ed25519 -p 12222 127.0.0.1 2>/dev/null | grep -F " + home_key)
+        client.fail("curl --connect-timeout 2 -sS http://192.168.1.1:13000/")
+        client.fail("ssh-keyscan -T 2 -t ed25519 -p 12222 192.168.1.1")
+        client.succeed("sshd -T -C user=remote-access-jump | grep -Fx 'permitopen 127.0.0.1:12222'")
+        client.succeed("sshd -T -C user=remote-access-tunnel | grep -Fx 'permitlisten 127.0.0.1:12222 127.0.0.1:13000'")
+        server.succeed(f"systemctl stop {relay_unit}")
+        client.wait_until_succeeds("! curl --connect-timeout 1 -sS http://127.0.0.1:13000/")
 
     with subtest("Weather through real redsocks, no redirect loop and optional VPN outage"):
         server.wait_for_open_port(12345)

@@ -1,0 +1,24 @@
+{
+	admin off
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+		strict_sni_host on
+	}
+}
+
+# Replace the hostname; publish just its A record on the existing DNS zone.
+adguard.example.net {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			disable_http_challenge
+		}
+		client_auth {
+			mode require_and_verify
+			trust_pool file /etc/remote-access/client-ca.pem
+		}
+	}
+	header Cache-Control no-store
+	reverse_proxy 127.0.0.1:13000
+}
