@@ -38,6 +38,8 @@ in
         "-o ExitOnForwardFailure=yes -o ConnectTimeout=8 -o ServerAliveInterval=20 -o ServerAliveCountMax=3"
         "-R 127.0.0.1:12222:127.0.0.1:22"
         "-R 127.0.0.1:13000:127.0.0.1:3000"
+        "-R 127.0.0.1:19696:127.0.0.1:9696"
+        "-R 127.0.0.1:18080:127.0.0.1:8080"
         "remote-access-tunnel@remote-access-relay"
       ];
     };

@@ -1,18 +1,35 @@
 # Real DNS, reverse proxy and dashboard; all external endpoints are fixtures.
 { pkgs, production, inputs }:
 let
-  certs = pkgs.runCommand "web-vm-certificates" { nativeBuildInputs = [ pkgs.openssl ]; } ''
+  certs = pkgs.runCommand "web-vm-certificates" { nativeBuildInputs = [ pkgs.openssl pkgs.caddy ]; } ''
     mkdir -p "$out"
     openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
       -subj '/CN=Disposable Web VM CA' -keyout ca.key -out "$out/ca.crt"
     openssl req -new -newkey rsa:2048 -nodes -subj '/CN=immich.zinkin.me' \
       -keyout "$out/server.key" -out server.csr
-    printf '%s\n' 'subjectAltName=DNS:immich.zinkin.me,DNS:photos.zinkin.me,DNS:api.open-meteo.com' \
+    printf '%s\n' 'subjectAltName=DNS:immich.zinkin.me,DNS:photos.zinkin.me,DNS:api.open-meteo.com,DNS:adguard.example.net,DNS:prowlarr.example.net,DNS:qbittorrent.example.net' \
       'extendedKeyUsage=serverAuth' > ext.cnf
     openssl x509 -req -in server.csr -CA "$out/ca.crt" -CAkey ca.key \
       -CAcreateserial -days 3650 -extfile ext.cnf -out "$out/server.crt"
-    chmod 0444 "$out/server.key"
+    openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+      -subj '/CN=Disposable Web VM client' -keyout "$out/client.key" -out client.csr
+    printf '%s\n' 'extendedKeyUsage=clientAuth' > client-ext.cnf
+    openssl x509 -req -in client.csr -CA "$out/ca.crt" -CAkey ca.key \
+      -CAcreateserial -days 3650 -extfile client-ext.cnf -out "$out/client.crt"
+    printf 'fixture-user %s\n' "$(caddy hash-password --plaintext fixture-web-password)" > "$out/qbittorrent-users"
+    chmod 0444 "$out/server.key" "$out/client.key"
   '';
+  relayConfig = pkgs.writeText "remote-access.Caddyfile" (builtins.replaceStrings [
+    "example.net {"
+    "\ttls {"
+    "\t\tissuer acme {\n\t\t\tdir https://acme-v02.api.letsencrypt.org/directory\n\t\t\tdisable_http_challenge\n\t\t}\n"
+    "/etc/remote-access/client-ca.pem"
+  ] [
+    "example.net:18443 {"
+    "\ttls ${certs}/server.crt ${certs}/server.key {"
+    ""
+    "${certs}/ca.crt"
+  ] (builtins.readFile ../docs/examples/remote-access.Caddyfile));
 in
 pkgs.testers.runNixOSTest {
   imports = [ (import ./common.nix { inherit production; }) ];
@@ -110,6 +127,10 @@ pkgs.testers.runNixOSTest {
     };
     systemd.services.weather-fixture.serviceConfig.ExecStart =
       "${pkgs.python3}/bin/python3 ${./web-fixture.py} --weather --cert ${certs}/server.crt --key ${certs}/server.key";
+    systemd.services.relay-web-fixture = {
+      environment.CREDENTIALS_DIRECTORY = toString certs;
+      serviceConfig.ExecStart = "${pkgs.caddy}/bin/caddy run --config ${relayConfig} --adapter caddyfile";
+    };
     environment.systemPackages = [ pkgs.dnsutils pkgs.curl pkgs.jq pkgs.iproute2 pkgs.python3 ];
   };
 
@@ -235,14 +256,45 @@ pkgs.testers.runNixOSTest {
         client.wait_until_succeeds("curl --max-time 3 -sS -o /dev/null http://127.0.0.1:13000/")
         home_key = shlex.quote(server.succeed("cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub").strip())
         client.succeed("ssh-keyscan -T 3 -t ed25519 -p 12222 127.0.0.1 2>/dev/null | grep -F " + home_key)
-        client.fail("curl --connect-timeout 2 -sS http://192.168.1.1:13000/")
+        for port, backend in ((19696, "prowlarr"), (18080, "qbittorrent")):
+            reply = client.succeed(f"curl -fsS --max-time 3 http://127.0.0.1:{port}/fixture")
+            assert json.loads(reply)["backend"] == backend, reply
+        for port in (13000, 19696, 18080):
+            client.fail(f"curl --max-time 2 -sS http://192.168.1.1:{port}/")
         client.fail("ssh-keyscan -T 2 -t ed25519 -p 12222 192.168.1.1")
         jump_policy = sshd_policy(client, "user=remote-access-jump")
         tunnel_policy = sshd_policy(client, "user=remote-access-tunnel")
         assert "permitopen 127.0.0.1:12222" in jump_policy, jump_policy
-        assert "permitlisten 127.0.0.1:12222 127.0.0.1:13000" in tunnel_policy, tunnel_policy
+        assert "permitlisten 127.0.0.1:12222 127.0.0.1:13000 127.0.0.1:19696 127.0.0.1:18080" in tunnel_policy, tunnel_policy
+
+        client.succeed("systemctl start relay-web-fixture.service")
+        client.wait_for_open_port(18443)
+        client_cert = "--cert ${certs}/client.crt --key ${certs}/client.key"
+        login = "--user fixture-user:fixture-web-password"
+        same_origin = "-H 'Sec-Fetch-Site: same-origin'"
+        top_level = "-H 'Sec-Fetch-Mode: navigate'"
+        for host in ("adguard.example.net", "prowlarr.example.net", "qbittorrent.example.net"):
+            client.fail(f"curl --max-time 5 --resolve {host}:18443:127.0.0.1 -sS https://{host}:18443/")
+        prowlarr_url = "https://prowlarr.example.net:18443"
+        prowlarr_args = f"--resolve prowlarr.example.net:18443:127.0.0.1 {client_cert}"
+        payload = json.loads(curl(prowlarr_url + "/fixture", prowlarr_args))
+        assert payload["host"] == "127.0.0.1:9696" and payload["forwardedHost"] is None, payload
+        redirect = curl(prowlarr_url + "/fixture-login", f"{prowlarr_args} -D - -o /dev/null")
+        assert f"location: {prowlarr_url}/login?returnurl=%2f" in redirect.lower(), redirect
+        qb_url = "https://qbittorrent.example.net:18443"
+        qb_args = f"--resolve qbittorrent.example.net:18443:127.0.0.1 {client_cert}"
+        assert code(qb_url + "/", f"{qb_args} {top_level}") == "401"
+        assert code(qb_url + "/", f"{qb_args} {top_level} {login}") == "200"
+        assert code(qb_url + "/fixture", f"{qb_args} {login}") == "403"
+        assert code(qb_url + "/fixture", f"{qb_args} {login} {top_level} -H 'Sec-Fetch-Site: same-site'") == "403"
+        assert code(qb_url + "/fixture", f"{qb_args} {login} -X POST -H 'Sec-Fetch-Site: cross-site'") == "403"
+        assert code(qb_url + "/fixture", f"{qb_args} {login} {same_origin} -X POST") == "200"
+        payload = json.loads(curl(qb_url + "/fixture", f"{qb_args} {login} {same_origin}"))
+        assert payload["origin"] == "http://127.0.0.1:8080" and not payload["hasAuthorization"], payload
+
         server.succeed(f"systemctl stop {relay_unit}")
-        client.wait_until_succeeds("! curl --connect-timeout 1 -sS http://127.0.0.1:13000/")
+        for port in (13000, 19696, 18080):
+            client.wait_until_succeeds(f"! curl --max-time 1 -sS http://127.0.0.1:{port}/")
 
     with subtest("Weather through real redsocks, no redirect loop and optional VPN outage"):
         server.wait_for_open_port(12345)

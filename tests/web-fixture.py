@@ -13,6 +13,12 @@ PORTS = {8080: "qbittorrent", 8096: "jellyfin", 9696: "prowlarr",
 class Handler(BaseHTTPRequestHandler):
     def respond(self):
         port = self.server.server_port
+        if port == 9696 and self.path == "/fixture-login":
+            self.send_response(302)
+            self.send_header("Location", "https://127.0.0.1:9696/login?returnUrl=%2F")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if port == 443:
             if not self.path.startswith("/v1/forecast?"):
                 self.send_error(404)
@@ -29,7 +35,9 @@ class Handler(BaseHTTPRequestHandler):
         else:
             body = {"backend": PORTS[port], "path": self.path, "method": self.command,
                     "host": self.headers.get("Host"), "origin": self.headers.get("Origin"),
-                    "referer": self.headers.get("Referer"), "realIp": self.headers.get("X-Real-IP")}
+                    "referer": self.headers.get("Referer"), "realIp": self.headers.get("X-Real-IP"),
+                    "forwardedHost": self.headers.get("X-Forwarded-Host"),
+                    "hasAuthorization": "Authorization" in self.headers}
             status = 401 if port == 2283 and self.path.startswith("/api/auth/login") else 200
             if port == 3125 and self.path.startswith("/api/"):
                 status = 404

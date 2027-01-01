@@ -31,7 +31,7 @@ http://qbittorrent.home
 http://jellyfin.home
 ```
 
-Prowlarr port `9696` and qBittorrent Web UI port `8080` are intentionally not opened directly to the LAN.
+Prowlarr port `9696` and qBittorrent Web UI port `8080` are intentionally not opened directly to the LAN. Outside the LAN, the [HTTPS relay](REMOTE-ACCESS.md) supports browser access with a client certificate; qBittorrent also requires a separate relay password.
 
 ## 2. Verify split VPN routing
 
