@@ -10,6 +10,7 @@ ExecReload=/bin/kill -USR1 $MAINPID
 Restart=on-failure
 RestartSec=10s
 DynamicUser=yes
+LoadCredential=qbittorrent-users:/etc/remote-access/qbittorrent-users
 StateDirectory=remote-access-caddy
 Environment=XDG_DATA_HOME=/var/lib/remote-access-caddy
 Environment=XDG_CONFIG_HOME=/var/lib/remote-access-caddy

@@ -163,8 +163,11 @@ firewall and a synthetic external DNS upstream. Tests check:
 - Local HTTP virtual host routing, qBittorrent Host/Origin/Referer
   rewrites, and denial of direct LAN access to private backend ports.
 - Reverse SSH forwarding with fixture keys and the relay sshd policy;
-  only loopback listeners, pinned home host key, scoped jump target and
-  removal of the UI forward when the tunnel stops.
+  only loopback listeners, expected home host key, scoped jump target and
+  removal of the UI forwards when the tunnel stops. The actual relay Caddy
+  template is tested with fixture certificates: client certificates required,
+  Prowlarr's upstream Host accepted, qBittorrent password and same-origin
+  gate enforced, and the relay's Authorization header stripped upstream.
 - Real Homepage rendering/API and Host allow-list; real diary
   import, origin validation and persistence; the local location
   page and API without 2GIS credentials; status when ZFS is absent.

@@ -7,8 +7,7 @@
 	}
 }
 
-# Replace the hostname; publish just its A record on the existing DNS zone.
-adguard.example.net {
+(phone_tls) {
 	tls {
 		issuer acme {
 			dir https://acme-v02.api.letsencrypt.org/directory
@@ -20,5 +19,45 @@ adguard.example.net {
 		}
 	}
 	header Cache-Control no-store
+}
+
+# Replace only the named hosts and publish their A records on the existing zone.
+adguard.example.net {
+	import phone_tls
 	reverse_proxy 127.0.0.1:13000
+}
+
+prowlarr.example.net {
+	import phone_tls
+	reverse_proxy 127.0.0.1:19696 {
+		header_up Host 127.0.0.1:9696
+	}
+}
+
+qbittorrent.example.net {
+	import phone_tls
+	header X-Frame-Options DENY
+	# Require browser-provided same-origin metadata for API calls, including
+	# GETs. External navigation can only open the read-only UI entry point.
+	@outside_web_ui {
+		not header Sec-Fetch-Site same-origin
+		not {
+			method GET HEAD
+			path /
+			header Sec-Fetch-Mode navigate
+		}
+	}
+	route {
+		respond @outside_web_ui 403
+		# The app's local auth exemption is for Prowlarr, not remote users.
+		basic_auth bcrypt "qBittorrent Remote" {
+			import {$CREDENTIALS_DIRECTORY}/qbittorrent-users
+		}
+		reverse_proxy 127.0.0.1:18080 {
+			header_up -Authorization
+			header_up Host 127.0.0.1:8080
+			header_up Origin http://127.0.0.1:8080
+			header_up Referer http://127.0.0.1:8080/
+		}
+	}
 }

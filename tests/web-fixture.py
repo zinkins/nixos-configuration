@@ -29,7 +29,8 @@ class Handler(BaseHTTPRequestHandler):
         else:
             body = {"backend": PORTS[port], "path": self.path, "method": self.command,
                     "host": self.headers.get("Host"), "origin": self.headers.get("Origin"),
-                    "referer": self.headers.get("Referer"), "realIp": self.headers.get("X-Real-IP")}
+                    "referer": self.headers.get("Referer"), "realIp": self.headers.get("X-Real-IP"),
+                    "hasAuthorization": "Authorization" in self.headers}
             status = 401 if port == 2283 and self.path.startswith("/api/auth/login") else 200
             if port == 3125 and self.path.startswith("/api/"):
                 status = 404
