@@ -22,9 +22,11 @@ web allowlist is the AdGuard Home **web UI** only. The DNS listener, the private
    forward an agent. The home SSH listener accepts only public-key auth and
    no root login for connections arriving through loopback.
 3. Point just the chosen AdGuard subdomain's DNS `A` record at the relay;
-   leave the rest of the zone unchanged. Install a supported Caddy release
-   using [the example Caddyfile](examples/remote-access.Caddyfile). Public
-   TLS certificates use ACME on TCP 443. Install only the public client CA in
+   leave the rest of the zone unchanged. Install a supported Caddy binary at
+   `/usr/local/lib/remote-access/caddy`, configure it with
+   [the example Caddyfile](examples/remote-access.Caddyfile), and install
+   [the systemd unit](examples/remote-access-caddy.service). Only TCP 443 is
+   needed for HTTPS and ACME. Install only the public client CA in
    `/etc/remote-access/client-ca.pem`. Sign a dedicated client certificate
    per device, distribute its private key through a local password-protected
    PKCS#12 bundle, and keep the CA signing key off the relay. The application

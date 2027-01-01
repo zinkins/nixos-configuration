@@ -218,8 +218,12 @@ pkgs.testers.runNixOSTest {
         server.wait_for_unit("sshd.service")
         client.wait_for_unit("sshd.service")
         server.fail(f"systemctl is-active {relay_unit}")
-        server.succeed("sshd -T -C user=root,addr=127.0.0.1,laddr=127.0.0.1 | grep -Fx 'authenticationmethods publickey'")
-        server.succeed("sshd -T -C user=root,addr=127.0.0.1,laddr=127.0.0.1 | grep -Fx 'permitrootlogin no'")
+        def sshd_policy(machine, connection):
+            return machine.succeed("${pkgs.openssh}/bin/sshd -T -f /etc/ssh/sshd_config -C " + shlex.quote(connection)).splitlines()
+
+        home_policy = sshd_policy(server, "user=root,host=localhost,addr=127.0.0.1,laddr=127.0.0.1,lport=22")
+        assert "authenticationmethods publickey" in home_policy, home_policy
+        assert "permitrootlogin no" in home_policy, home_policy
         server.succeed("install -d -m 700 /etc/remote-access; ssh-keygen -q -t ed25519 -N \"\" -f /etc/remote-access/tunnel_key")
         tunnel_key = shlex.quote(server.succeed("cut -d' ' -f1,2 /etc/remote-access/tunnel_key.pub").strip())
         client.succeed("install -d -m 755 /etc/ssh/remote-access-keys; printf '%s\\n' " + tunnel_key + " > /etc/ssh/remote-access-keys/remote-access-tunnel")
@@ -232,8 +236,10 @@ pkgs.testers.runNixOSTest {
         client.succeed("ssh-keyscan -T 3 -t ed25519 -p 12222 127.0.0.1 2>/dev/null | grep -F " + home_key)
         client.fail("curl --connect-timeout 2 -sS http://192.168.1.1:13000/")
         client.fail("ssh-keyscan -T 2 -t ed25519 -p 12222 192.168.1.1")
-        client.succeed("sshd -T -C user=remote-access-jump | grep -Fx 'permitopen 127.0.0.1:12222'")
-        client.succeed("sshd -T -C user=remote-access-tunnel | grep -Fx 'permitlisten 127.0.0.1:12222 127.0.0.1:13000'")
+        jump_policy = sshd_policy(client, "user=remote-access-jump")
+        tunnel_policy = sshd_policy(client, "user=remote-access-tunnel")
+        assert "permitopen 127.0.0.1:12222" in jump_policy, jump_policy
+        assert "permitlisten 127.0.0.1:12222 127.0.0.1:13000" in tunnel_policy, tunnel_policy
         server.succeed(f"systemctl stop {relay_unit}")
         client.wait_until_succeeds("! curl --connect-timeout 1 -sS http://127.0.0.1:13000/")
 
