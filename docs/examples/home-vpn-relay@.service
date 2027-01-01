@@ -1,0 +1,19 @@
+[Unit]
+Description=Home VPN UDP relay (%i)
+Wants=network-online.target yggdrasil.service
+After=network-online.target yggdrasil.service
+
+[Service]
+EnvironmentFile=/etc/home-vpn-relay/%i.env
+ExecStart=/usr/bin/socat -T 120 UDP4-LISTEN:${LISTEN_PORT},reuseaddr,fork,max-children=64 UDP6-CONNECT:[${TIMEWEB_YGG_IPV6}]:${TIMEWEB_UDP_PORT},so-bindtodevice=ygg0
+DynamicUser=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

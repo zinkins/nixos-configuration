@@ -34,6 +34,83 @@ home LAN.
 The NixOS side is defined in [`../nix/home-vpn.nix`](../nix/home-vpn.nix).
 Keep every private key outside Git.
 
+## When Timeweb is unreachable directly: relay through Express
+
+Timeweb remains the endpoint for both WireGuard and AmneziaWG2. Express only
+relays encrypted UDP datagrams over the existing Yggdrasil link. This does not
+publish Caddy or DNS on Express, route the home LAN, or change either server's
+normal default route or the Express cascade's routing rules.
+
+```text
+NixOS wg-home  --> Express UDP <WG_PORT>        --> Yggdrasil --> Timeweb wg-home
+remote device  --> Express UDP <AWG2_UDP_PORT>  --> Yggdrasil --> Timeweb AWG2
+```
+
+1. On Timeweb, use `wg show wg-home listen-port` and `docker port` for the
+   active AWG2 container to identify the two **host** UDP ports. Confirm that
+   AWG2 publishes an IPv6 UDP socket (`ss -lunp`). With UFW, allow those ports
+   over `ygg0` only from Express's Yggdrasil IPv6 address:
+
+   ```bash
+   sudo ufw allow in on ygg0 proto udp from <EXPRESS_YGG_IPV6> to <TIMEWEB_YGG_IPV6> port <WG_PORT>
+   sudo ufw allow in on ygg0 proto udp from <EXPRESS_YGG_IPV6> to <TIMEWEB_YGG_IPV6> port <AWG2_UDP_PORT>
+   ```
+
+2. On Express, confirm neither public UDP port is in use, and allow inbound
+   UDP to them at the provider/host firewall. Install Debian's `socat` and the
+   [relay unit](examples/home-vpn-relay@.service) at
+   `/etc/systemd/system/home-vpn-relay@.service`. Create the two files below
+   under `/etc/home-vpn-relay/`, owned by root:
+
+   ```ini
+   # site-to-site.env
+   LISTEN_PORT=<WG_PORT>
+   TIMEWEB_YGG_IPV6=<TIMEWEB_YGG_IPV6>
+   TIMEWEB_UDP_PORT=<WG_PORT>
+   ```
+
+   ```ini
+   # amnezia.env
+   LISTEN_PORT=<AWG2_UDP_PORT>
+   TIMEWEB_YGG_IPV6=<TIMEWEB_YGG_IPV6>
+   TIMEWEB_UDP_PORT=<AWG2_UDP_PORT>
+   ```
+
+   Use the IPv6 address without brackets in both files. Start both listeners:
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now home-vpn-relay@site-to-site.service home-vpn-relay@amnezia.service
+   ```
+
+3. On NixOS create the root-owned, mode-0600 file
+   `/etc/wireguard/wg-home-endpoint.env` with this one line:
+
+   ```ini
+   WG_HOME_ENDPOINT=<EXPRESS_PUBLIC_IPV4>:<WG_PORT>
+   ```
+
+   Use the PR and [automatic deployment](AUTO-UPDATE.md) to activate the
+   NixOS module. The endpoint file is read when `wg-quick-wg-home.service`
+   starts. If changing this file after the module has already deployed, the
+   operator must restart that unit to read the new value. The direct Timeweb
+   endpoint is used at startup only if no override is set; an unreachable
+   relay does not trigger a fallback. The peer key and narrow `allowedIPs`
+   are unchanged. Keep both tunnel ends' `wg-home` MTU at or below 1320 if
+   the Express WAN link has MTU 1400.
+
+4. From a device outside the home LAN, use the existing **Timeweb**
+   AmneziaWG2 profile (or a copy) and change only `Endpoint` to
+   `<EXPRESS_PUBLIC_IPV4>:<AWG2_UDP_PORT>`. Keep the original DNS, keys and
+   obfuscation parameters. This is not the VPN profile issued by Express.
+   Run [the end-to-end checks](#8-end-to-end-verification) with the edited
+   profile; verify both handshakes and a `.home` page. Also check that an
+   external device without the VPN cannot reach the `.home` services.
+
+To roll back, first revert the client endpoint and remove the NixOS endpoint
+file (effective on the next `wg-home` start). Verify the direct path before
+stopping the relay instances and removing the two Yggdrasil firewall rules.
+
 ## Values used below
 
 Determine the real values before applying the examples:
@@ -204,11 +281,8 @@ networking.wg-quick.interfaces.wg-home = {
 
 Do not add a default route such as `0.0.0.0/0` to this peer.
 
-Deploy from the repository root:
-
-```bash
-sudo nixos-rebuild switch --flake /etc/nixos#nixos
-```
+Deploy the NixOS module by merging a validated PR and letting the
+[automatic updater](AUTO-UPDATE.md) apply it.
 
 Verify:
 
