@@ -1,0 +1,23 @@
+[Unit]
+Description=Caddy HTTPS relay for selected home admin UIs
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+ExecStart=/usr/local/lib/remote-access/caddy run --config /etc/remote-access/Caddyfile --adapter caddyfile
+ExecReload=/bin/kill -USR1 $MAINPID
+Restart=on-failure
+RestartSec=10s
+DynamicUser=yes
+StateDirectory=remote-access-caddy
+Environment=XDG_DATA_HOME=/var/lib/remote-access-caddy
+Environment=XDG_CONFIG_HOME=/var/lib/remote-access-caddy
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

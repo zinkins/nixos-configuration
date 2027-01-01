@@ -29,6 +29,7 @@
       ./auto-update.nix
       ./herdr.nix
       ./home-vpn.nix
+      ./remote-access.nix
       ./samba.nix
     ];
 

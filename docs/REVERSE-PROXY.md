@@ -22,6 +22,8 @@ only to Immich Public Proxy on localhost:3125; `immich.zinkin.me` routes
 to the authenticated Immich API on localhost:2283 only after the local
 activation marker is created. Keep `.home` sites and other dashboards off
 public listeners; outside the LAN, reach them through the [home VPN](HOME-VPN.md).
+The [separate HTTPS relay](REMOTE-ACCESS.md) can provide VPN-free access to
+explicitly selected admin UIs without publishing the private `.home` zone.
 See `IMMICH.md` for DNS, router NAT, and operational requirements.
 
 ## DNS architecture
